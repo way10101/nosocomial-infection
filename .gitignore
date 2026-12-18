@@ -1,0 +1,13 @@
+# 排除醫院真實數據與輸出報表
+raw_data/
+output/
+*.xlsx
+*.xls
+
+# Python 暫存檔
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.env
