@@ -48,13 +48,39 @@ THIN_SIDE = Side(style="thin", color="D9D9D9")
 BORDER_ALL = Border(left=THIN_SIDE, right=THIN_SIDE, top=THIN_SIDE, bottom=THIN_SIDE)
 
 
-def to_int(val) -> int:
+SUSPICIOUS_RESISTANCE_RE = re.compile(
+    r"(?<![A-Za-z])(CR|MDR|XDR|PDR|CRE|CRAB|CRPA|VRE|MRSA|ESBL)(?![A-Za-z])"
+)
+
+
+def make_issue(level: str, file_name: str, row, category: str, target: str, message: str) -> Dict:
+    return {
+        "等級": level,  # "error" | "warning" | "info"
+        "檔案": file_name or "-",
+        "列號": str(row) if row is not None else "-",
+        "檢查項目": category,
+        "對象": target or "-",
+        "說明": message,
+    }
+
+
+def parse_int_checked(val) -> Tuple[int, bool, bool]:
+    """回傳 (int_val, is_valid, is_negative)。空白或 None 視為合法的 0。"""
     if val is None or (isinstance(val, float) and pd.isna(val)):
-        return 0
+        return 0, True, False
+    if isinstance(val, str) and val.strip() == "":
+        return 0, True, False
     try:
-        return int(round(float(val)))
+        f = float(val)
+        iv = int(round(f))
+        return iv, True, (iv < 0)
     except (ValueError, TypeError):
-        return 0
+        return 0, False, False
+
+
+def to_int(val) -> int:
+    iv, _, _ = parse_int_checked(val)
+    return iv
 
 
 def to_float(val) -> float:
@@ -143,46 +169,76 @@ def map_report_group(merged_species: str, category: str) -> str:
     return "其他細菌"
 
 
-def parse_bacteria_sheet(ws, header_row: int, header_vals: List) -> Tuple[List[Dict], Optional[str], Optional[str]]:
-    """解析單一菌種報表工作表，含 eCIM 右偏自動校準與大類分區辨識。"""
+def parse_bacteria_sheet(
+    ws, header_row: int, header_vals: List, file_name: str = ""
+) -> Tuple[List[Dict], Optional[str], Optional[str], List[Dict]]:
+    """解析單一菌種報表工作表，含 eCIM 右偏自動校準、大類分區辨識與資料品質健檢。"""
+    issues: List[Dict] = []
     str_headers = [str(v).strip() if v is not None else "" for v in header_vals]
     col_name = str_headers.index("細菌名稱") + 1  # 1-indexed
+    if "數量" not in str_headers:
+        issues.append(make_issue("error", file_name, header_row, "表頭缺欄", "表頭", "缺少「數量」欄位，無法解析此菌種報表。"))
+        return [], None, None, issues
     col_qty = str_headers.index("數量") + 1      # 1-indexed
     col_ecim_check = col_name + 1                # Unnamed: 3 (1-indexed = 4)
 
     site_cols = []
+    missing_sites = []
     for site in config.INFECTION_SITES:
         if site in str_headers:
             site_cols.append((site, str_headers.index(site) + 1))
         else:
             site_cols.append((site, None))
+            missing_sites.append(site)
+
+    if missing_sites:
+        issues.append(make_issue(
+            "warning", file_name, header_row, "表頭缺欄", "表頭",
+            f"缺少感染部位欄位：{', '.join(missing_sites)}（缺漏部位將以 0 計）。"
+        ))
 
     campus, year = None, None
     records: List[Dict] = []
     current_block: List[Dict] = []
+    ecim_fixed_rows: List[int] = []
+    raw_grand_total: Optional[Tuple[int, int, Dict[str, int]]] = None
+    max_col = ws.max_column or 0
 
     for r in range(header_row + 1, (ws.max_row or 0) + 1):
-        row_vals = [ws.cell(r, c).value for c in range(1, (ws.max_column or 0) + 1)]
+        row_vals = [ws.cell(r, c).value for c in range(1, max_col + 1)]
         if campus is None or year is None:
             c_found, y_found = extract_metadata_from_row(row_vals)
             campus = campus or c_found
             year = year or y_found
 
         raw_name = ws.cell(r, col_name).value
-        col4_val = ws.cell(r, col_ecim_check).value if col_ecim_check <= (ws.max_column or 0) else None
+        col4_val = ws.cell(r, col_ecim_check).value if col_ecim_check <= max_col else None
 
         raw_name_str = str(raw_name).strip() if raw_name is not None else ""
         col4_str = str(col4_val).strip() if col4_val is not None else ""
 
-        # 排除合計列或完全空白尾列
+        # 捕捉「合計」列供最終核對，然後略過不納入明細
         if "合計" in raw_name_str or "合計" in col4_str:
+            gt_qty = to_int(ws.cell(r, col_qty).value)
+            gt_sites = {
+                site: (to_int(ws.cell(r, s_col).value) if s_col is not None else 0)
+                for site, s_col in site_cols
+            }
+            raw_grand_total = (r, gt_qty, gt_sites)
             continue
         if not raw_name_str:
             continue
 
-        # 遇見「小計 ...」列：為當前區塊賦予細菌大類，並排除小計列本身
+        # 遇見「小計 ...」列：為當前區塊賦予細菌大類，並核對小計數字是否吻合
         if "小計" in raw_name_str:
             cat = config.SUBTOTAL_TO_CATEGORY.get(raw_name_str, raw_name_str.replace("小計", "").strip())
+            raw_sub_qty = to_int(ws.cell(r, col_qty).value)
+            calc_sub_qty = sum(item["數量"] for item in current_block)
+            if raw_sub_qty != calc_sub_qty:
+                issues.append(make_issue(
+                    "error", file_name, r, "小計核對不符", raw_name_str,
+                    f"明細加總={calc_sub_qty}，但原始小計列={raw_sub_qty}（差額 {calc_sub_qty - raw_sub_qty:+d}），請檢查此區間是否有漏讀或欄位跑版。"
+                ))
             for item in current_block:
                 item["大類"] = cat
             records.extend(current_block)
@@ -191,20 +247,73 @@ def parse_bacteria_sheet(ws, header_row: int, header_vals: List) -> Tuple[List[D
 
         # 防呆：偵測 Unnamed: 3 是否含 eCIM，若是則數量與 13 個部位向右偏移了 1 欄，須向右取 col+1（即向左校準還原）
         shift = 1 if "eCIM" in col4_str else 0
+        if shift == 1:
+            ecim_fixed_rows.append(r)
 
-        qty = to_int(ws.cell(r, col_qty + shift).value)
+        raw_qty_val = ws.cell(r, col_qty + shift).value if (col_qty + shift) <= max_col else None
+
+        # 偵測「非 eCIM」的新型欄位右偏跑版
+        if shift == 0 and (raw_qty_val is None or str(raw_qty_val).strip() == ""):
+            next_val = ws.cell(r, col_qty + 1).value if (col_qty + 1) <= max_col else None
+            next_int, next_ok, _ = parse_int_checked(next_val)
+            if next_ok and next_int > 0:
+                issues.append(make_issue(
+                    "error", file_name, r, "疑似新型欄位右偏", raw_name_str,
+                    f"Unnamed: 3 未含 eCIM（值為「{col4_str or '空白'}」），但「數量」欄為空且右側一欄有數值 {next_int}，疑似報表格式異動導致欄位右偏！"
+                ))
+
+        qty, qty_ok, qty_neg = parse_int_checked(raw_qty_val)
+        if not qty_ok:
+            issues.append(make_issue(
+                "error", file_name, r, "數值格式異常", raw_name_str,
+                f"「數量」欄包含非數字內容：{raw_qty_val!r}。"
+            ))
+        elif qty_neg:
+            issues.append(make_issue(
+                "error", file_name, r, "負數異常", raw_name_str,
+                f"「數量」欄為負數：{qty}。"
+            ))
+
         site_counts = {}
         for site, s_col in site_cols:
-            if s_col is not None and (s_col + shift) <= (ws.max_column or 0):
-                site_counts[site] = to_int(ws.cell(r, s_col + shift).value)
+            if s_col is not None and (s_col + shift) <= max_col:
+                raw_sv = ws.cell(r, s_col + shift).value
+                sv, sv_ok, sv_neg = parse_int_checked(raw_sv)
+                if not sv_ok:
+                    issues.append(make_issue(
+                        "error", file_name, r, "數值格式異常", raw_name_str,
+                        f"「{site}」欄包含非數字內容：{raw_sv!r}。"
+                    ))
+                elif sv_neg:
+                    issues.append(make_issue(
+                        "error", file_name, r, "負數異常", raw_name_str,
+                        f"「{site}」欄為負數：{sv}。"
+                    ))
+                site_counts[site] = sv
             else:
                 site_counts[site] = 0
 
+        site_sum = sum(site_counts.values())
         # 避免讀到空白列
-        if qty == 0 and sum(site_counts.values()) == 0:
+        if qty == 0 and site_sum == 0:
             continue
 
+        # 單列加總校對：數量 vs 13 個感染部位加總
+        if qty != site_sum:
+            issues.append(make_issue(
+                "error", file_name, r, "單列加總不符", raw_name_str,
+                f"數量={qty}，但 13 個感染部位總和={site_sum}（差額 {qty - site_sum:+d}）。"
+            ))
+
         res_type = classify_resistance(raw_name_str)
+        if res_type == "一般菌株":
+            m_sus = SUSPICIOUS_RESISTANCE_RE.search(raw_name_str)
+            if m_sus:
+                issues.append(make_issue(
+                    "warning", file_name, r, "抗藥命名提醒", raw_name_str,
+                    f"菌名含有疑似抗藥標記「{m_sus.group(1)}」，但未命中現行 CR/MDR/VR/MRSA 規則，目前歸類為「一般菌株」，請確認是否需更新規則。"
+                ))
+
         merged_sp = normalize_species_name(raw_name_str)
 
         rec = {
@@ -217,21 +326,56 @@ def parse_bacteria_sheet(ws, header_row: int, header_vals: List) -> Tuple[List[D
         rec.update(site_counts)
         current_block.append(rec)
 
-    # 若檔案末尾沒有小計列，仍保留剩餘資料
+    # 若檔案末尾沒有小計列，仍保留剩餘資料並發出提醒
     if current_block:
+        sample_names = ", ".join(item["原始菌名"] for item in current_block[:3])
+        if len(current_block) > 3:
+            sample_names += f" 等共 {len(current_block)} 筆"
+        issues.append(make_issue(
+            "warning", file_name, None, "大類歸屬提醒", sample_names,
+            "檔案末端缺少「小計 ...」分區列，上述菌株已暫時歸類為「未分類」，可能不會計入總覽四大類。"
+        ))
         records.extend(current_block)
 
     for rec in records:
         rec["報表對應群組"] = map_report_group(rec["合併菌種"], rec["大類"])
 
-    return records, campus, year
+    if ecim_fixed_rows:
+        row_preview = ", ".join(str(x) for x in ecim_fixed_rows[:12])
+        if len(ecim_fixed_rows) > 12:
+            row_preview += f" ...（共 {len(ecim_fixed_rows)} 列）"
+        issues.append(make_issue(
+            "info", file_name, row_preview, "eCIM 自動校準", "eCIM(+)/(-)",
+            f"已偵測並自動向左校準 {len(ecim_fixed_rows)} 列 eCIM 右偏資料。"
+        ))
+
+    # 核對原始「合計」列
+    if raw_grand_total is not None:
+        gt_row, gt_qty, gt_sites = raw_grand_total
+        calc_tot_qty = sum(rec["數量"] for rec in records)
+        site_diffs = []
+        for s in config.INFECTION_SITES:
+            cs = sum(rec[s] for rec in records)
+            if cs != gt_sites[s]:
+                site_diffs.append(f"{s}({cs} vs {gt_sites[s]})")
+        if calc_tot_qty != gt_qty or site_diffs:
+            diff_detail = f"部位差異：{', '.join(site_diffs)}" if site_diffs else ""
+            issues.append(make_issue(
+                "error", file_name, gt_row, "合計核對不符", "合計列",
+                f"明細總株數={calc_tot_qty}，原始合計列={gt_qty}（差額 {calc_tot_qty - gt_qty:+d}）。{diff_detail}"
+            ))
+
+    return records, campus, year, issues
 
 
 # ---------------------------------------------------------------------------
 # 病房與感染率處理模組
 # ---------------------------------------------------------------------------
-def parse_ward_sheet(ws, header_row: int, header_vals: List) -> Tuple[List[Dict], Optional[str], Optional[str]]:
-    """解析病房與感染率報表工作表。"""
+def parse_ward_sheet(
+    ws, header_row: int, header_vals: List, file_name: str = ""
+) -> Tuple[List[Dict], Optional[str], Optional[str], List[Dict]]:
+    """解析病房與感染率報表工作表，並執行數值與加總健檢。"""
+    issues: List[Dict] = []
     str_headers = [str(v).strip() if v is not None else "" for v in header_vals]
 
     def find_col(name: str) -> Optional[int]:
@@ -243,11 +387,21 @@ def parse_ward_sheet(ws, header_row: int, header_vals: List) -> Tuple[List[Dict]
     col_dis = find_col("出院人數")
     site_cols = [(s, find_col(s)) for s in config.INFECTION_SITES]
 
+    missing_req = [n for n, c in [("感染人次", col_inf), ("出院人數", col_dis)] if c is None]
+    missing_sites = [s for s, c in site_cols if c is None]
+    if missing_req or missing_sites:
+        issues.append(make_issue(
+            "warning", file_name, header_row, "表頭缺欄", "表頭",
+            f"缺少欄位：{', '.join(missing_req + missing_sites)}（缺漏欄將以 0 計）。"
+        ))
+
     campus, year = None, None
     records: List[Dict] = []
+    raw_total_sites: Optional[Tuple[int, Dict[str, int]]] = None
+    max_col = ws.max_column or 0
 
     for r in range(header_row + 1, (ws.max_row or 0) + 1):
-        row_vals = [ws.cell(r, c).value for c in range(1, (ws.max_column or 0) + 1)]
+        row_vals = [ws.cell(r, c).value for c in range(1, max_col + 1)]
         if campus is None or year is None:
             c_found, y_found = extract_metadata_from_row(row_vals)
             campus = campus or c_found
@@ -255,12 +409,35 @@ def parse_ward_sheet(ws, header_row: int, header_vals: List) -> Tuple[List[Dict]
 
         ward_val = ws.cell(r, col_ward).value if col_ward else None
         ward_str = str(ward_val).strip() if ward_val is not None else ""
-        if not ward_str or "合計" in ward_str or "小計" in ward_str:
+        col_next_str = str(ws.cell(r, col_ward + 1).value or "").strip() if (col_ward and col_ward + 1 <= max_col) else ""
+
+        # 捕捉「合計」列供核對
+        if "合計" in ward_str or "合計" in col_next_str:
+            raw_total_sites = (
+                r,
+                {s: (to_int(ws.cell(r, s_col).value) if s_col else 0) for s, s_col in site_cols},
+            )
+            continue
+        if not ward_str or "小計" in ward_str:
             continue
 
-        inf_cnt = to_int(ws.cell(r, col_inf).value) if col_inf else 0
-        bed_days = to_int(ws.cell(r, col_bed).value) if col_bed else 0
-        discharges = to_int(ws.cell(r, col_dis).value) if col_dis else 0
+        raw_inf = ws.cell(r, col_inf).value if col_inf else None
+        raw_bed = ws.cell(r, col_bed).value if col_bed else None
+        raw_dis = ws.cell(r, col_dis).value if col_dis else None
+
+        inf_cnt, inf_ok, inf_neg = parse_int_checked(raw_inf)
+        bed_days, bed_ok, bed_neg = parse_int_checked(raw_bed)
+        discharges, dis_ok, dis_neg = parse_int_checked(raw_dis)
+
+        for label, raw_v, ok, neg, iv in [
+            ("感染人次", raw_inf, inf_ok, inf_neg, inf_cnt),
+            ("佔床日數", raw_bed, bed_ok, bed_neg, bed_days),
+            ("出院人數", raw_dis, dis_ok, dis_neg, discharges),
+        ]:
+            if not ok:
+                issues.append(make_issue("error", file_name, r, "數值格式異常", ward_str, f"「{label}」欄包含非數字內容：{raw_v!r}。"))
+            elif neg:
+                issues.append(make_issue("error", file_name, r, "負數異常", ward_str, f"「{label}」欄為負數：{iv}。"))
 
         rec = {
             "病房": ward_str,
@@ -268,11 +445,103 @@ def parse_ward_sheet(ws, header_row: int, header_vals: List) -> Tuple[List[Dict]
             "佔床日數": bed_days,
             "出院人數": discharges,
         }
+        site_sum = 0
         for site, s_col in site_cols:
-            rec[site] = to_int(ws.cell(r, s_col).value) if s_col else 0
+            if s_col:
+                raw_sv = ws.cell(r, s_col).value
+                sv, sv_ok, sv_neg = parse_int_checked(raw_sv)
+                if not sv_ok:
+                    issues.append(make_issue("error", file_name, r, "數值格式異常", ward_str, f"「{site}」欄包含非數字內容：{raw_sv!r}。"))
+                elif sv_neg:
+                    issues.append(make_issue("error", file_name, r, "負數異常", ward_str, f"「{site}」欄為負數：{sv}。"))
+                rec[site] = sv
+                site_sum += sv
+            else:
+                rec[site] = 0
+
+        if inf_cnt != site_sum:
+            issues.append(make_issue(
+                "error", file_name, r, "單列加總不符", ward_str,
+                f"感染人次={inf_cnt}，但 13 個感染部位總和={site_sum}（差額 {inf_cnt - site_sum:+d}）。"
+            ))
+        if inf_cnt > 0 and bed_days == 0:
+            issues.append(make_issue(
+                "warning", file_name, r, "分母為零提醒", ward_str,
+                f"佔床日數為 0，但感染人次為 {inf_cnt}，人日率將顯示為 0.0。"
+            ))
+        if inf_cnt > 0 and discharges == 0:
+            issues.append(make_issue(
+                "warning", file_name, r, "分母為零提醒", ward_str,
+                f"出院人數為 0，但感染人次為 {inf_cnt}，人數率將顯示為 0.0。"
+            ))
+
         records.append(rec)
 
-    return records, campus, year
+    # 核對病房報表底部「合計」列各部位人次
+    if raw_total_sites is not None:
+        tot_r, gt_sites = raw_total_sites
+        site_diffs = []
+        for s in config.INFECTION_SITES:
+            cs = sum(rec[s] for rec in records)
+            if cs != gt_sites[s]:
+                site_diffs.append(f"{s}({cs} vs {gt_sites[s]})")
+        if site_diffs:
+            issues.append(make_issue(
+                "error", file_name, tot_r, "合計核對不符", "合計列",
+                f"病房明細加總與原始合計列不符：{', '.join(site_diffs)}。"
+            ))
+
+    return records, campus, year, issues
+
+
+def validate_cross_files(file_metas: List[Dict]) -> List[Dict]:
+    """
+    跨檔案完整性檢查：
+    file_metas 每筆含 {"name", "type", "campus", "year"}
+    """
+    issues: List[Dict] = []
+    seen_names = set()
+    dup_names = set()
+    for m in file_metas:
+        if m["name"] in seen_names:
+            dup_names.add(m["name"])
+        seen_names.add(m["name"])
+    for dn in sorted(dup_names):
+        issues.append(make_issue(
+            "warning", dn, None, "重複上傳檔案", dn,
+            "偵測到相同檔名重複上傳，數據可能會被重複加總，請確認是否為誤傳。"
+        ))
+
+    bac_files = [m for m in file_metas if m["type"] == "bacteria"]
+    ward_files = [m for m in file_metas if m["type"] == "ward"]
+    if bac_files and not ward_files:
+        issues.append(make_issue(
+            "warning", "跨檔案檢查", None, "缺少對應報表", "病房/科別報表",
+            "尚未上傳病房／科別報表，「總覽」之感染率指標、「部位與千人日率」及「病房明細」將為空值。"
+        ))
+    if ward_files and not bac_files:
+        issues.append(make_issue(
+            "warning", "跨檔案檢查", None, "缺少對應報表", "菌種報表",
+            "尚未上傳菌種報表，細菌大類、單一菌種、四大部位與抗藥性工作表將為空值。"
+        ))
+
+    campuses = {m["campus"] for m in file_metas if m.get("campus")}
+    if len(campuses) > 1:
+        detail = "、".join(f"{m['name']}({m['campus']})" for m in file_metas if m.get("campus"))
+        issues.append(make_issue(
+            "warning", "跨檔案檢查", None, "跨院區混用提醒", ", ".join(sorted(campuses)),
+            f"上傳檔案偵測到多個不同院區：{detail}，請確認是否刻意合併統計。"
+        ))
+
+    years = {m["year"] for m in file_metas if m.get("year")}
+    if len(years) > 1:
+        detail = "、".join(f"{m['name']}({m['year']})" for m in file_metas if m.get("year"))
+        issues.append(make_issue(
+            "warning", "跨檔案檢查", None, "跨年度混用提醒", ", ".join(sorted(years)),
+            f"上傳檔案偵測到多個不同年度：{detail}，請確認是否刻意跨年合併。"
+        ))
+
+    return issues
 
 
 # ---------------------------------------------------------------------------
@@ -806,6 +1075,8 @@ def main():
 
     all_bac_records: List[Dict] = []
     all_ward_records: List[Dict] = []
+    all_issues: List[Dict] = []
+    file_metas: List[Dict] = []
     detected_campus = None
     detected_year = None
     success_count = 0
@@ -818,25 +1089,52 @@ def main():
             ftype, h_row, h_vals = detect_file_type(ws_in)
 
             if ftype == "bacteria":
-                recs, c_name, y_name = parse_bacteria_sheet(ws_in, h_row, h_vals)
+                recs, c_name, y_name, f_issues = parse_bacteria_sheet(ws_in, h_row, h_vals, file_name=fpath.name)
                 all_bac_records.extend(recs)
+                all_issues.extend(f_issues)
+                file_metas.append({"name": fpath.name, "type": "bacteria", "campus": c_name, "year": y_name})
                 detected_campus = detected_campus or c_name
                 detected_year = detected_year or y_name
                 print(f"  [成功] {fpath.name} -> 菌種與抗藥性模組（讀取 {len(recs)} 筆有效菌株紀錄）")
                 success_count += 1
             elif ftype == "ward":
-                recs, c_name, y_name = parse_ward_sheet(ws_in, h_row, h_vals)
+                recs, c_name, y_name, f_issues = parse_ward_sheet(ws_in, h_row, h_vals, file_name=fpath.name)
                 all_ward_records.extend(recs)
+                all_issues.extend(f_issues)
+                file_metas.append({"name": fpath.name, "type": "ward", "campus": c_name, "year": y_name})
                 detected_campus = detected_campus or c_name
                 detected_year = detected_year or y_name
                 print(f"  [成功] {fpath.name} -> 病房與感染率模組（讀取 {len(recs)} 筆病房紀錄）")
                 success_count += 1
             else:
+                all_issues.append(make_issue(
+                    "error", fpath.name, None, "無法辨識檔案", fpath.name,
+                    "工作表前 10 列找不到「細菌名稱」或「病房 + 佔床日數」表頭關鍵字。"
+                ))
                 print(f"  [略過] {fpath.name} -> 無法辨識表頭關鍵字（非菌種或病房報表）")
                 fail_count += 1
         except Exception as exc:
+            all_issues.append(make_issue(
+                "error", fpath.name, None, "檔案讀取錯誤", fpath.name, str(exc)
+            ))
             print(f"  [失敗] {fpath.name} -> 處理發生錯誤: {exc}")
             fail_count += 1
+
+    all_issues.extend(validate_cross_files(file_metas))
+
+    # 印出資料健檢摘要
+    err_list = [i for i in all_issues if i["等級"] == "error"]
+    warn_list = [i for i in all_issues if i["等級"] == "warning"]
+    info_list = [i for i in all_issues if i["等級"] == "info"]
+    if not err_list and not warn_list:
+        print(f"[健檢] 通過（0 項異常、0 項提醒、{len(info_list)} 項自動校準資訊）")
+    else:
+        print(f"[健檢] 偵測到 {len(err_list)} 項異常、{len(warn_list)} 項提醒、{len(info_list)} 項自動校準資訊：")
+        for it in (err_list + warn_list):
+            tag = "異常" if it["等級"] == "error" else "提醒"
+            print(f"  [{tag}] {it['檔案']} (列 {it['列號']}) [{it['檢查項目']}] {it['對象']}：{it['說明']}")
+    for it in info_list:
+        print(f"  [資訊] {it['檔案']} (列 {it['列號']}) [{it['檢查項目']}] {it['說明']}")
 
     if not all_bac_records and not all_ward_records:
         print("[結束] 無有效資料可供彙總，未產生輸出檔案。")

@@ -62,6 +62,8 @@ if not uploaded_files:
 # ---------------------------------------------------------------------------
 all_bac_records = []
 all_ward_records = []
+all_issues = []
+file_metas = []
 detected_campus = None
 detected_year = None
 file_statuses = []
@@ -73,24 +75,65 @@ for uf in uploaded_files:
         ftype, h_row, h_vals = rr.detect_file_type(ws_in)
 
         if ftype == "bacteria":
-            recs, c_name, y_name = rr.parse_bacteria_sheet(ws_in, h_row, h_vals)
+            recs, c_name, y_name, f_issues = rr.parse_bacteria_sheet(ws_in, h_row, h_vals, file_name=uf.name)
             all_bac_records.extend(recs)
+            all_issues.extend(f_issues)
+            file_metas.append({"name": uf.name, "type": "bacteria", "campus": c_name, "year": y_name})
             detected_campus = detected_campus or c_name
             detected_year = detected_year or y_name
             file_statuses.append({"檔名": uf.name, "辨識類型": "菌種與抗藥性報表", "有效筆數": len(recs), "狀態": "✅ 成功"})
         elif ftype == "ward":
-            recs, c_name, y_name = rr.parse_ward_sheet(ws_in, h_row, h_vals)
+            recs, c_name, y_name, f_issues = rr.parse_ward_sheet(ws_in, h_row, h_vals, file_name=uf.name)
             all_ward_records.extend(recs)
+            all_issues.extend(f_issues)
+            file_metas.append({"name": uf.name, "type": "ward", "campus": c_name, "year": y_name})
             detected_campus = detected_campus or c_name
             detected_year = detected_year or y_name
             file_statuses.append({"檔名": uf.name, "辨識類型": "病房與感染率報表", "有效筆數": len(recs), "狀態": "✅ 成功"})
         else:
+            all_issues.append(rr.make_issue(
+                "error", uf.name, None, "無法辨識檔案", uf.name,
+                "工作表前 10 列找不到「細菌名稱」或「病房 + 佔床日數」表頭關鍵字。"
+            ))
             file_statuses.append({"檔名": uf.name, "辨識類型": "無法辨識表頭", "有效筆數": 0, "狀態": "⚠️ 略過"})
     except Exception as exc:
+        all_issues.append(rr.make_issue("error", uf.name, None, "檔案讀取錯誤", uf.name, str(exc)))
         file_statuses.append({"檔名": uf.name, "辨識類型": f"錯誤: {exc}", "有效筆數": 0, "狀態": "❌ 失敗"})
+
+all_issues.extend(rr.validate_cross_files(file_metas))
 
 with st.expander("📄 檔案解析摘要", expanded=False):
     st.dataframe(pd.DataFrame(file_statuses), use_container_width=True, hide_index=True)
+
+# ---------------------------------------------------------------------------
+# 資料品質健檢與除錯面板
+# ---------------------------------------------------------------------------
+err_issues = [i for i in all_issues if i["等級"] == "error"]
+warn_issues = [i for i in all_issues if i["等級"] == "warning"]
+info_issues = [i for i in all_issues if i["等級"] == "info"]
+
+if err_issues:
+    st.error(f"🔍 資料健檢發現 **{len(err_issues)} 項異常**、{len(warn_issues)} 項提醒（另有 {len(info_issues)} 項自動校準資訊），請展開下方明細檢查原始檔。")
+elif warn_issues:
+    st.warning(f"🔍 資料健檢通過無重大錯誤，但有 **{len(warn_issues)} 項提醒**（另有 {len(info_issues)} 項自動校準資訊），建議展開確認。")
+else:
+    st.success(f"🔍 資料健檢完全通過！0 項異常、0 項提醒（自動校準資訊：{len(info_issues)} 項）。")
+
+if all_issues:
+    level_badge = {"error": "🔴 異常", "warning": "🟡 提醒", "info": "ℹ️ 自動校準"}
+    df_diag = pd.DataFrame([
+        {
+            "等級": level_badge.get(i["等級"], i["等級"]),
+            "檔案": i["檔案"],
+            "列號": i["列號"],
+            "檢查項目": i["檢查項目"],
+            "對象": i["對象"],
+            "說明": i["說明"],
+        }
+        for i in (err_issues + warn_issues + info_issues)
+    ])
+    with st.expander("🔍 查看資料健檢與除錯明細", expanded=bool(err_issues or warn_issues)):
+        st.dataframe(df_diag, use_container_width=True, hide_index=True)
 
 if not all_bac_records and not all_ward_records:
     st.error("找不到任何有效的菌種或病房報表資料，請確認上傳的 Excel 格式。")

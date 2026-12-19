@@ -334,6 +334,27 @@
       margin: 16px 0 8px;
     }
     .section-heading:first-child { margin-top: 0; }
+    .diag-card {
+      border-radius: 10px;
+      padding: 14px 18px;
+      margin-bottom: 18px;
+      border: 1px solid var(--border);
+      background: #fff;
+    }
+    .diag-ok { background: var(--success-bg); border-color: #a7f3d0; color: var(--success-text); }
+    .diag-warn { background: var(--warn-bg); border-color: #fde68a; color: var(--warn-text); }
+    .diag-err { background: var(--error-bg); border-color: #fecaca; color: var(--error-text); }
+    .diag-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 14px;
+    }
+    .diag-details { margin-top: 12px; color: var(--text); font-weight: 400; }
+    .badge-info { background: #e0e7ff; color: #3730a3; }
+    .badge-warn { background: var(--warn-bg); color: var(--warn-text); border: 1px solid #fcd34d; }
   </style>
 </head>
 <body>
@@ -394,6 +415,8 @@
       </div>
     </div>
 
+    <div id="diagPanel" class="hidden"></div>
+
     <div id="resultsArea" class="hidden">
       <div class="kpi-grid">
         <div class="kpi-card">
@@ -427,7 +450,8 @@
 
   <script>
     const R = window.NI_RULES;
-    let uploadedFiles = []; // { id, name, type, statusText, bacRecords, wardRecords, campus, year }
+    const SUSPICIOUS_RESISTANCE_RE = /(?:^|[^A-Za-z])(CR|MDR|XDR|PDR|CRE|CRAB|CRPA|VRE|MRSA|ESBL)(?:$|[^A-Za-z])/;
+    let uploadedFiles = []; // { id, name, type, statusText, bacRecords, wardRecords, campus, year, issues }
     let computedState = null;
     let activeTab = "總覽";
     let categoryChart = null;
@@ -458,10 +482,38 @@
       if (uploadedFiles.length > 0) recomputeAll();
     });
 
+    function makeIssue(level, fileName, row, category, target, message) {
+      return {
+        level, // "error" | "warning" | "info"
+        file: fileName || "-",
+        row: (row !== null && row !== undefined) ? String(row) : "-",
+        category,
+        target: target || "-",
+        message,
+      };
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function parseIntChecked(val) {
+      let v = val;
+      if (v && typeof v === "object" && v.result !== undefined) v = v.result;
+      if (v === null || v === undefined) return { val: 0, ok: true, neg: false, empty: true };
+      if (typeof v === "string" && v.trim() === "") return { val: 0, ok: true, neg: false, empty: true };
+      const n = Number(v);
+      if (!Number.isFinite(n)) return { val: 0, ok: false, neg: false, empty: false };
+      const iv = Math.round(n);
+      return { val: iv, ok: true, neg: iv < 0, empty: false };
+    }
+
     function toInt(val) {
-      if (val === null || val === undefined || val === "") return 0;
-      const n = Number(val);
-      return Number.isFinite(n) ? Math.round(n) : 0;
+      return parseIntChecked(val).val;
     }
 
     function cellStr(cellVal) {
@@ -538,6 +590,7 @@
             statusText: `讀取失敗: ${err.message}`,
             bacRecords: [],
             wardRecords: [],
+            issues: [makeIssue("error", file.name, null, "檔案讀取錯誤", file.name, err.message)],
           });
         }
       }
@@ -549,6 +602,7 @@
       const id = crypto.randomUUID();
       const maxRow = ws.rowCount;
       const maxCol = ws.columnCount;
+      const issues = [];
       let ftype = null, hRow = null, hVals = [];
 
       for (let r = 1; r <= Math.min(10, maxRow); r++) {
@@ -560,19 +614,34 @@
       }
 
       if (!ftype) {
-        return { id, name: fileName, type: "error", statusText: "無法辨識表頭關鍵字", bacRecords: [], wardRecords: [] };
+        issues.push(makeIssue("error", fileName, null, "無法辨識檔案", fileName, "工作表前 10 列找不到「細菌名稱」或「病房 + 佔床日數」表頭關鍵字。"));
+        return { id, name: fileName, type: "error", statusText: "無法辨識表頭關鍵字", bacRecords: [], wardRecords: [], issues };
       }
 
       let campus = null, year = null;
 
       if (ftype === "bacteria") {
         const colName = hVals.indexOf("細菌名稱") + 1;
+        if (!hVals.includes("數量")) {
+          issues.push(makeIssue("error", fileName, hRow, "表頭缺欄", "表頭", "缺少「數量」欄位，無法解析此菌種報表。"));
+          return { id, name: fileName, type: "error", statusText: "缺少數量欄", bacRecords: [], wardRecords: [], issues };
+        }
         const colQty = hVals.indexOf("數量") + 1;
         const colEcim = colName + 1;
-        const siteCols = R.INFECTION_SITES.map(s => ({ site: s, col: hVals.includes(s) ? hVals.indexOf(s) + 1 : null }));
+        const missingSites = [];
+        const siteCols = R.INFECTION_SITES.map(s => {
+          const found = hVals.includes(s) ? hVals.indexOf(s) + 1 : null;
+          if (!found) missingSites.push(s);
+          return { site: s, col: found };
+        });
+        if (missingSites.length > 0) {
+          issues.push(makeIssue("warning", fileName, hRow, "表頭缺欄", "表頭", `缺少感染部位欄位：${missingSites.join(", ")}（缺漏部位將以 0 計）。`));
+        }
 
         const records = [];
         let block = [];
+        const ecimFixedRows = [];
+        let rawGrandTotal = null;
 
         for (let r = hRow + 1; r <= maxRow; r++) {
           const row = ws.getRow(r);
@@ -584,10 +653,25 @@
           const rawNameStr = cellStr(row.getCell(colName).value);
           const col4Str = colEcim <= maxCol ? cellStr(row.getCell(colEcim).value) : "";
 
-          if (rawNameStr.includes("合計") || col4Str.includes("合計") || !rawNameStr) continue;
+          if (rawNameStr.includes("合計") || col4Str.includes("合計")) {
+            const gtSites = {};
+            for (const sc of siteCols) gtSites[sc.site] = sc.col ? toInt(row.getCell(sc.col).value) : 0;
+            rawGrandTotal = { row: r, qty: toInt(row.getCell(colQty).value), sites: gtSites };
+            continue;
+          }
+          if (!rawNameStr) continue;
 
           if (rawNameStr.includes("小計")) {
             const cat = R.SUBTOTAL_TO_CATEGORY[rawNameStr] || rawNameStr.replace("小計", "").trim();
+            const rawSubQty = toInt(row.getCell(colQty).value);
+            const calcSubQty = block.reduce((s, it) => s + it.數量, 0);
+            if (rawSubQty !== calcSubQty) {
+              const diff = calcSubQty - rawSubQty;
+              issues.push(makeIssue(
+                "error", fileName, r, "小計核對不符", rawNameStr,
+                `明細加總=${calcSubQty}，但原始小計列=${rawSubQty}（差額 ${diff >= 0 ? "+" + diff : diff}），請檢查此區間是否有漏讀或欄位跑版。`
+              ));
+            }
             for (const item of block) item.大類 = cat;
             records.push(...block);
             block = [];
@@ -595,32 +679,101 @@
           }
 
           const shift = col4Str.includes("eCIM") ? 1 : 0;
-          const qty = toInt(row.getCell(colQty + shift).value);
+          if (shift === 1) ecimFixedRows.push(r);
+
+          const rawQtyVal = (colQty + shift) <= maxCol ? row.getCell(colQty + shift).value : null;
+          const qChk = parseIntChecked(rawQtyVal);
+
+          if (shift === 0 && qChk.empty && (colQty + 1) <= maxCol) {
+            const nxtChk = parseIntChecked(row.getCell(colQty + 1).value);
+            if (nxtChk.ok && nxtChk.val > 0) {
+              issues.push(makeIssue(
+                "error", fileName, r, "疑似新型欄位右偏", rawNameStr,
+                `Unnamed: 3 未含 eCIM（值為「${col4Str || "空白"}」），但「數量」欄為空且右側一欄有數值 ${nxtChk.val}，疑似報表格式異動導致欄位右偏！`
+              ));
+            }
+          }
+          if (!qChk.ok) issues.push(makeIssue("error", fileName, r, "數值格式異常", rawNameStr, `「數量」欄包含非數字內容：${cellStr(rawQtyVal)}。`));
+          else if (qChk.neg) issues.push(makeIssue("error", fileName, r, "負數異常", rawNameStr, `「數量」欄為負數：${qChk.val}。`));
+
+          const qty = qChk.val;
           const siteCounts = {};
           let siteSum = 0;
           for (const sc of siteCols) {
-            const v = (sc.col && (sc.col + shift) <= maxCol) ? toInt(row.getCell(sc.col + shift).value) : 0;
-            siteCounts[sc.site] = v;
-            siteSum += v;
+            if (sc.col && (sc.col + shift) <= maxCol) {
+              const rawSv = row.getCell(sc.col + shift).value;
+              const sChk = parseIntChecked(rawSv);
+              if (!sChk.ok) issues.push(makeIssue("error", fileName, r, "數值格式異常", rawNameStr, `「${sc.site}」欄包含非數字內容：${cellStr(rawSv)}。`));
+              else if (sChk.neg) issues.push(makeIssue("error", fileName, r, "負數異常", rawNameStr, `「${sc.site}」欄為負數：${sChk.val}。`));
+              siteCounts[sc.site] = sChk.val;
+              siteSum += sChk.val;
+            } else {
+              siteCounts[sc.site] = 0;
+            }
           }
           if (qty === 0 && siteSum === 0) continue;
+
+          if (qty !== siteSum) {
+            const diff = qty - siteSum;
+            issues.push(makeIssue(
+              "error", fileName, r, "單列加總不符", rawNameStr,
+              `數量=${qty}，但 13 個感染部位總和=${siteSum}（差額 ${diff >= 0 ? "+" + diff : diff}）。`
+            ));
+          }
+
+          const resType = classifyResistance(rawNameStr);
+          if (resType === "一般菌株") {
+            const mSus = rawNameStr.match(SUSPICIOUS_RESISTANCE_RE);
+            if (mSus) {
+              issues.push(makeIssue(
+                "warning", fileName, r, "抗藥命名提醒", rawNameStr,
+                `菌名含有疑似抗藥標記「${mSus[1]}」，但未命中現行 CR/MDR/VR/MRSA 規則，目前歸類為「一般菌株」，請確認是否需更新規則。`
+              ));
+            }
+          }
 
           block.push({
             原始菌名: rawNameStr,
             合併菌種: normalizeSpeciesName(rawNameStr),
-            抗藥類別: classifyResistance(rawNameStr),
+            抗藥類別: resType,
             大類: "未分類",
             數量: qty,
             ...siteCounts,
           });
         }
-        if (block.length > 0) records.push(...block);
+
+        if (block.length > 0) {
+          const preview = block.slice(0, 3).map(b => b.原始菌名).join(", ") + (block.length > 3 ? ` 等共 ${block.length} 筆` : "");
+          issues.push(makeIssue("warning", fileName, null, "大類歸屬提醒", preview, "檔案末端缺少「小計 ...」分區列，上述菌株已暫時歸類為「未分類」，可能不會計入總覽四大類。"));
+          records.push(...block);
+        }
         for (const rec of records) rec.報表對應群組 = mapReportGroup(rec.合併菌種, rec.大類);
+
+        if (ecimFixedRows.length > 0) {
+          const rowPreview = ecimFixedRows.slice(0, 12).join(", ") + (ecimFixedRows.length > 12 ? ` ...（共 ${ecimFixedRows.length} 列）` : "");
+          issues.push(makeIssue("info", fileName, rowPreview, "eCIM 自動校準", "eCIM(+)/(-)", `已偵測並自動向左校準 ${ecimFixedRows.length} 列 eCIM 右偏資料。`));
+        }
+
+        if (rawGrandTotal) {
+          const calcTotQty = records.reduce((s, r) => s + r.數量, 0);
+          const siteDiffs = [];
+          for (const s of R.INFECTION_SITES) {
+            const cs = records.reduce((a, r) => a + r[s], 0);
+            if (cs !== rawGrandTotal.sites[s]) siteDiffs.push(`${s}(${cs} vs ${rawGrandTotal.sites[s]})`);
+          }
+          if (calcTotQty !== rawGrandTotal.qty || siteDiffs.length > 0) {
+            const diff = calcTotQty - rawGrandTotal.qty;
+            issues.push(makeIssue(
+              "error", fileName, rawGrandTotal.row, "合計核對不符", "合計列",
+              `明細總株數=${calcTotQty}，原始合計列=${rawGrandTotal.qty}（差額 ${diff >= 0 ? "+" + diff : diff}）。${siteDiffs.length ? "部位差異：" + siteDiffs.join(", ") : ""}`
+            ));
+          }
+        }
 
         return {
           id, name: fileName, type: "bacteria",
           statusText: `菌種報表 (${records.length} 筆)`,
-          bacRecords: records, wardRecords: [], campus, year,
+          bacRecords: records, wardRecords: [], campus, year, issues,
         };
       } else {
         const findCol = (n) => hVals.includes(n) ? hVals.indexOf(n) + 1 : null;
@@ -628,8 +781,20 @@
         const colInf = findCol("感染人次");
         const colBed = findCol("佔床日數");
         const colDis = findCol("出院人數");
-        const siteCols = R.INFECTION_SITES.map(s => ({ site: s, col: findCol(s) }));
+        const missingCols = [];
+        if (!colInf) missingCols.push("感染人次");
+        if (!colDis) missingCols.push("出院人數");
+        const siteCols = R.INFECTION_SITES.map(s => {
+          const c = findCol(s);
+          if (!c) missingCols.push(s);
+          return { site: s, col: c };
+        });
+        if (missingCols.length > 0) {
+          issues.push(makeIssue("warning", fileName, hRow, "表頭缺欄", "表頭", `缺少欄位：${missingCols.join(", ")}（缺漏欄將以 0 計）。`));
+        }
+
         const records = [];
+        let rawTotalSites = null;
 
         for (let r = hRow + 1; r <= maxRow; r++) {
           const row = ws.getRow(r);
@@ -639,24 +804,162 @@
             year = year || meta.year;
           }
           const wardStr = colWard ? cellStr(row.getCell(colWard).value) : "";
-          if (!wardStr || wardStr.includes("合計") || wardStr.includes("小計")) continue;
+          const nextStr = (colWard && colWard + 1 <= maxCol) ? cellStr(row.getCell(colWard + 1).value) : "";
+          if (wardStr.includes("合計") || nextStr.includes("合計")) {
+            const gtSites = {};
+            for (const sc of siteCols) gtSites[sc.site] = sc.col ? toInt(row.getCell(sc.col).value) : 0;
+            rawTotalSites = { row: r, sites: gtSites };
+            continue;
+          }
+          if (!wardStr || wardStr.includes("小計")) continue;
+
+          const infChk = colInf ? parseIntChecked(row.getCell(colInf).value) : { val: 0, ok: true, neg: false };
+          const bedChk = colBed ? parseIntChecked(row.getCell(colBed).value) : { val: 0, ok: true, neg: false };
+          const disChk = colDis ? parseIntChecked(row.getCell(colDis).value) : { val: 0, ok: true, neg: false };
+          for (const [lbl, chk, colIdx] of [["感染人次", infChk, colInf], ["佔床日數", bedChk, colBed], ["出院人數", disChk, colDis]]) {
+            if (!chk.ok) issues.push(makeIssue("error", fileName, r, "數值格式異常", wardStr, `「${lbl}」欄包含非數字內容：${cellStr(row.getCell(colIdx).value)}。`));
+            else if (chk.neg) issues.push(makeIssue("error", fileName, r, "負數異常", wardStr, `「${lbl}」欄為負數：${chk.val}。`));
+          }
 
           const rec = {
             病房: wardStr,
-            感染人次: colInf ? toInt(row.getCell(colInf).value) : 0,
-            佔床日數: colBed ? toInt(row.getCell(colBed).value) : 0,
-            出院人數: colDis ? toInt(row.getCell(colDis).value) : 0,
+            感染人次: infChk.val,
+            佔床日數: bedChk.val,
+            出院人數: disChk.val,
           };
-          for (const sc of siteCols) rec[sc.site] = sc.col ? toInt(row.getCell(sc.col).value) : 0;
+          let siteSum = 0;
+          for (const sc of siteCols) {
+            if (sc.col) {
+              const sChk = parseIntChecked(row.getCell(sc.col).value);
+              if (!sChk.ok) issues.push(makeIssue("error", fileName, r, "數值格式異常", wardStr, `「${sc.site}」欄包含非數字內容：${cellStr(row.getCell(sc.col).value)}。`));
+              else if (sChk.neg) issues.push(makeIssue("error", fileName, r, "負數異常", wardStr, `「${sc.site}」欄為負數：${sChk.val}。`));
+              rec[sc.site] = sChk.val;
+              siteSum += sChk.val;
+            } else {
+              rec[sc.site] = 0;
+            }
+          }
+
+          if (rec.感染人次 !== siteSum) {
+            const diff = rec.感染人次 - siteSum;
+            issues.push(makeIssue(
+              "error", fileName, r, "單列加總不符", wardStr,
+              `感染人次=${rec.感染人次}，但 13 個感染部位總和=${siteSum}（差額 ${diff >= 0 ? "+" + diff : diff}）。`
+            ));
+          }
+          if (rec.感染人次 > 0 && rec.佔床日數 === 0) {
+            issues.push(makeIssue("warning", fileName, r, "分母為零提醒", wardStr, `佔床日數為 0，但感染人次為 ${rec.感染人次}，人日率將顯示為 0.0。`));
+          }
+          if (rec.感染人次 > 0 && rec.出院人數 === 0) {
+            issues.push(makeIssue("warning", fileName, r, "分母為零提醒", wardStr, `出院人數為 0，但感染人次為 ${rec.感染人次}，人數率將顯示為 0.0。`));
+          }
+
           records.push(rec);
+        }
+
+        if (rawTotalSites) {
+          const siteDiffs = [];
+          for (const s of R.INFECTION_SITES) {
+            const cs = records.reduce((a, r) => a + r[s], 0);
+            if (cs !== rawTotalSites.sites[s]) siteDiffs.push(`${s}(${cs} vs ${rawTotalSites.sites[s]})`);
+          }
+          if (siteDiffs.length > 0) {
+            issues.push(makeIssue("error", fileName, rawTotalSites.row, "合計核對不符", "合計列", `病房明細加總與原始合計列不符：${siteDiffs.join(", ")}。`));
+          }
         }
 
         return {
           id, name: fileName, type: "ward",
           statusText: `病房報表 (${records.length} 筆)`,
-          bacRecords: [], wardRecords: records, campus, year,
+          bacRecords: [], wardRecords: records, campus, year, issues,
         };
       }
+    }
+
+    function validateCrossFiles() {
+      const issues = [];
+      const seen = new Set();
+      const dups = new Set();
+      for (const f of uploadedFiles) {
+        if (seen.has(f.name)) dups.add(f.name);
+        seen.add(f.name);
+      }
+      for (const dn of dups) {
+        issues.push(makeIssue("warning", dn, null, "重複上傳檔案", dn, "偵測到相同檔名重複上傳，數據可能會被重複加總，請確認是否為誤傳。"));
+      }
+      const bacFiles = uploadedFiles.filter(f => f.type === "bacteria");
+      const wardFiles = uploadedFiles.filter(f => f.type === "ward");
+      if (bacFiles.length > 0 && wardFiles.length === 0) {
+        issues.push(makeIssue("warning", "跨檔案檢查", null, "缺少對應報表", "病房/科別報表", "尚未上傳病房／科別報表，「總覽」之感染率指標、「部位與千人日率」及「病房明細」將為空值。"));
+      }
+      if (wardFiles.length > 0 && bacFiles.length === 0) {
+        issues.push(makeIssue("warning", "跨檔案檢查", null, "缺少對應報表", "菌種報表", "尚未上傳菌種報表，細菌大類、單一菌種、四大部位與抗藥性工作表將為空值。"));
+      }
+      const campuses = new Set(uploadedFiles.map(f => f.campus).filter(Boolean));
+      if (campuses.size > 1) {
+        const detail = uploadedFiles.filter(f => f.campus).map(f => `${f.name}(${f.campus})`).join("、");
+        issues.push(makeIssue("warning", "跨檔案檢查", null, "跨院區混用提醒", Array.from(campuses).join(", "), `上傳檔案偵測到多個不同院區：${detail}，請確認是否刻意合併統計。`));
+      }
+      const years = new Set(uploadedFiles.map(f => f.year).filter(Boolean));
+      if (years.size > 1) {
+        const detail = uploadedFiles.filter(f => f.year).map(f => `${f.name}(${f.year})`).join("、");
+        issues.push(makeIssue("warning", "跨檔案檢查", null, "跨年度混用提醒", Array.from(years).join(", "), `上傳檔案偵測到多個不同年度：${detail}，請確認是否刻意跨年合併。`));
+      }
+      return issues;
+    }
+
+    function renderDiagnostics(allIssues) {
+      const panel = document.getElementById("diagPanel");
+      if (uploadedFiles.length === 0) {
+        panel.classList.add("hidden");
+        panel.innerHTML = "";
+        return;
+      }
+      const errs = allIssues.filter(i => i.level === "error");
+      const warns = allIssues.filter(i => i.level === "warning");
+      const infos = allIssues.filter(i => i.level === "info");
+      const ordered = [...errs, ...warns, ...infos];
+
+      let cls = "diag-ok";
+      let summary = `🔍 資料健檢完全通過！0 項異常、0 項提醒（自動校準資訊：${infos.length} 項）。`;
+      if (errs.length > 0) {
+        cls = "diag-err";
+        summary = `🔍 資料健檢發現 ${errs.length} 項異常、${warns.length} 項提醒（另有 ${infos.length} 項自動校準資訊），請展開下方明細檢查原始檔。`;
+      } else if (warns.length > 0) {
+        cls = "diag-warn";
+        summary = `🔍 資料健檢無重大錯誤，但有 ${warns.length} 項提醒（另有 ${infos.length} 項自動校準資訊），建議展開確認。`;
+      }
+
+      const openAttr = (errs.length > 0 || warns.length > 0) ? "open" : "";
+      const badgeMap = {
+        error: '<span class="badge badge-err">🔴 異常</span>',
+        warning: '<span class="badge badge-warn">🟡 提醒</span>',
+        info: '<span class="badge badge-info">ℹ️ 自動校準</span>',
+      };
+
+      const tableHtml = ordered.length > 0 ? `
+        <details class="diag-details" ${openAttr}>
+          <summary style="cursor:pointer;font-weight:600;margin-bottom:8px;">展開查看健檢與除錯明細（共 ${ordered.length} 筆）</summary>
+          <div class="table-wrap" style="max-height:260px;">
+            <table>
+              <tr><th>等級</th><th>檔案</th><th>列號</th><th>檢查項目</th><th>對象</th><th>說明</th></tr>
+              ${ordered.map(it => `
+                <tr>
+                  <td>${badgeMap[it.level] || escapeHtml(it.level)}</td>
+                  <td>${escapeHtml(it.file)}</td>
+                  <td>${escapeHtml(it.row)}</td>
+                  <td>${escapeHtml(it.category)}</td>
+                  <td>${escapeHtml(it.target)}</td>
+                  <td style="white-space:normal;min-width:260px;">${escapeHtml(it.message)}</td>
+                </tr>
+              `).join("")}
+            </table>
+          </div>
+        </details>
+      ` : "";
+
+      panel.className = `diag-card ${cls}`;
+      panel.innerHTML = `<div class="diag-header"><span>${summary}</span></div>${tableHtml}`;
     }
 
     function removeFile(id) {
@@ -677,8 +980,8 @@
         const cls = f.type === "bacteria" ? "badge-bac" : (f.type === "ward" ? "badge-ward" : "badge-err");
         return `
           <div class="file-item">
-            <span class="file-name" title="${f.name}">${f.name}</span>
-            <span class="badge ${cls}">${f.statusText}</span>
+            <span class="file-name" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</span>
+            <span class="badge ${cls}">${escapeHtml(f.statusText)}</span>
             <button class="btn-remove" title="移除" onclick="removeFile('${f.id}')">✕</button>
           </div>
         `;
@@ -686,6 +989,12 @@
     }
 
     function recomputeAll() {
+      const allIssues = [
+        ...uploadedFiles.flatMap(f => f.issues || []),
+        ...validateCrossFiles(),
+      ];
+      renderDiagnostics(allIssues);
+
       const allBac = uploadedFiles.flatMap(f => f.bacRecords);
       const allWardRaw = uploadedFiles.flatMap(f => f.wardRecords);
 
