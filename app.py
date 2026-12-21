@@ -31,10 +31,10 @@ st.caption(
 # 側邊欄：上傳檔案與參數設定
 # ---------------------------------------------------------------------------
 with st.sidebar:
-    st.header("1. 上傳原始 Excel 報表")
+    st.header("1. 上傳原始報表 (.xlsx / .txt)")
     uploaded_files = st.file_uploader(
-        "選擇或拖曳一個或多個 .xlsx 檔案",
-        type=["xlsx"],
+        "選擇或拖曳一個或多個 .xlsx 或 .txt 檔案",
+        type=["xlsx", "txt"],
         accept_multiple_files=True,
         help="系統會依表頭自動分流：含「細菌名稱」走菌種模組；含「病房」與「佔床日數」走病房模組。",
     )
@@ -54,7 +54,7 @@ with st.sidebar:
     )
 
 if not uploaded_files:
-    st.info("👈 請從左側上傳原始 `.xlsx` 報表（菌種分佈月報表、科別／病房月報表），系統將自動完成清理與彙總。")
+    st.info("👈 請從左側上傳原始 `.xlsx` 或 `.txt` 報表（菌種分佈月報表、科別／病房月報表），系統將自動完成清理與彙總。")
     st.stop()
 
 # ---------------------------------------------------------------------------
@@ -70,8 +70,11 @@ file_statuses = []
 
 for uf in uploaded_files:
     try:
-        wb_in = openpyxl.load_workbook(io.BytesIO(uf.getvalue()), data_only=True)
-        ws_in = wb_in.active
+        if uf.name.lower().endswith(".txt"):
+            ws_in = rr.load_txt_as_sheet(uf.getvalue())
+        else:
+            wb_in = openpyxl.load_workbook(io.BytesIO(uf.getvalue()), data_only=True)
+            ws_in = wb_in.active
         ftype, h_row, h_vals = rr.detect_file_type(ws_in)
 
         if ftype == "bacteria":

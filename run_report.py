@@ -109,6 +109,46 @@ def extract_metadata_from_row(row_vals: List) -> Tuple[Optional[str], Optional[s
     return campus, year
 
 
+class _GridCell:
+    __slots__ = ("value",)
+
+    def __init__(self, value):
+        self.value = value
+
+
+class GridSheet:
+    """將 Tab 分隔的 .txt 文字檔包裝成與 openpyxl Worksheet 相同介面的物件。"""
+
+    def __init__(self, rows: List[List[str]]):
+        self._rows = rows
+        self.max_row = len(rows)
+        self.max_column = max((len(r) for r in rows), default=0)
+
+    def cell(self, row: int, column: int) -> _GridCell:
+        if 1 <= row <= self.max_row:
+            r_vals = self._rows[row - 1]
+            if 1 <= column <= len(r_vals):
+                v = r_vals[column - 1]
+                return _GridCell(v if v != "" else None)
+        return _GridCell(None)
+
+
+def decode_txt_bytes(raw_bytes: bytes) -> str:
+    for enc in ("utf-8-sig", "cp950", "big5", "utf-8"):
+        try:
+            return raw_bytes.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw_bytes.decode("cp950", errors="replace")
+
+
+def load_txt_as_sheet(raw_bytes: bytes) -> GridSheet:
+    text = decode_txt_bytes(raw_bytes)
+    lines = [ln.rstrip("\r") for ln in text.splitlines() if ln.strip() != ""]
+    rows = [ln.split("\t") for ln in lines]
+    return GridSheet(rows)
+
+
 def detect_file_type(ws) -> Tuple[Optional[str], Optional[int], List]:
     """
     掃描工作表前 10 列，判斷檔案類型與表頭列位置 (1-indexed)。
@@ -1155,16 +1195,16 @@ def main():
     raw_dir.mkdir(parents=True, exist_ok=True)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
-    excel_files = sorted(
-        f for f in raw_dir.glob("*.xlsx")
-        if not f.name.startswith("~$")
+    input_files = sorted(
+        f for f in raw_dir.iterdir()
+        if f.is_file() and f.suffix.lower() in (".xlsx", ".txt") and not f.name.startswith("~$")
     )
 
-    if not excel_files:
-        print(f"[提示] 在 {raw_dir} 中找不到任何 .xlsx 來源檔案，請先放入原始報表後再執行。")
+    if not input_files:
+        print(f"[提示] 在 {raw_dir} 中找不到任何 .xlsx 或 .txt 來源檔案，請先放入原始報表後再執行。")
         sys.exit(0)
 
-    print(f"[開始] 掃描資料夾: {raw_dir}（共 {len(excel_files)} 個 .xlsx 檔案）")
+    print(f"[開始] 掃描資料夾: {raw_dir}（共 {len(input_files)} 個來源檔案）")
 
     all_bac_records: List[Dict] = []
     all_ward_records: List[Dict] = []
@@ -1175,10 +1215,13 @@ def main():
     success_count = 0
     fail_count = 0
 
-    for fpath in excel_files:
+    for fpath in input_files:
         try:
-            wb_in = openpyxl.load_workbook(fpath, data_only=True)
-            ws_in = wb_in.active
+            if fpath.suffix.lower() == ".txt":
+                ws_in = load_txt_as_sheet(fpath.read_bytes())
+            else:
+                wb_in = openpyxl.load_workbook(fpath, data_only=True)
+                ws_in = wb_in.active
             ftype, h_row, h_vals = detect_file_type(ws_in)
 
             if ftype == "bacteria":

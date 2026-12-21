@@ -571,14 +571,49 @@
       return "其他細菌";
     }
 
+    function decodeTxtBuffer(buf) {
+      try {
+        const dec = new TextDecoder("utf-8", { fatal: true });
+        return dec.decode(buf).replace(/^\uFEFF/, "");
+      } catch (_) {
+        return new TextDecoder("big5").decode(buf);
+      }
+    }
+
+    function loadTxtAsSheet(buf) {
+      const text = decodeTxtBuffer(buf);
+      const lines = text.split(/\r?\n/).filter(ln => ln.trim() !== "");
+      const rows = lines.map(ln => ln.split("\t"));
+      const maxCol = rows.reduce((m, r) => Math.max(m, r.length), 0);
+      return {
+        rowCount: rows.length,
+        columnCount: maxCol,
+        getRow(r) {
+          const rVals = rows[r - 1] || [];
+          return {
+            getCell(c) {
+              const v = rVals[c - 1];
+              return { value: (v !== undefined && v !== "") ? v : null };
+            },
+          };
+        },
+      };
+    }
+
     async function handleFiles(fileList) {
       for (const file of fileList) {
-        if (!file.name.endsWith(".xlsx") || file.name.startsWith("~$")) continue;
+        const lower = file.name.toLowerCase();
+        if ((!lower.endsWith(".xlsx") && !lower.endsWith(".txt")) || file.name.startsWith("~$")) continue;
         try {
           const buf = await file.arrayBuffer();
-          const wb = new ExcelJS.Workbook();
-          await wb.xlsx.load(buf);
-          const ws = wb.worksheets[0];
+          let ws;
+          if (lower.endsWith(".txt")) {
+            ws = loadTxtAsSheet(buf);
+          } else {
+            const wb = new ExcelJS.Workbook();
+            await wb.xlsx.load(buf);
+            ws = wb.worksheets[0];
+          }
           const parsed = parseWorksheet(ws, file.name);
           uploadedFiles.push(parsed);
           if (parsed.campus && !document.getElementById("campusInput").value) {
