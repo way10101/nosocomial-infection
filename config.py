@@ -108,50 +108,48 @@ OTHER_CANDIDA_EXTRA_NAMES = {
     "Yarrowia lipolytica",
 }
 
-# 單一菌種23頁_合併總數 工作表固定列順序
-# type: "group" (直接取群組加總) | "sum" (加總多個群組)
+# 單一菌種23頁_合併總數 工作表固定列順序（完全對齊使用者歷年總表順序）
+# match_type: "group" | "species" | "contains" | "all"
 SINGLE_SPECIES_SUMMARY_ROWS = [
-    {"label": "S. aureus", "type": "group", "sources": ["S. aureus"]},
-    {"label": "CONS", "type": "group", "sources": ["CONS"]},
-    {"label": "E. faecalis", "type": "group", "sources": ["E. faecalis"]},
-    {"label": "E. faecium", "type": "group", "sources": ["E. faecium"]},
-    {"label": "E. coli", "type": "group", "sources": ["E. coli"]},
-    {"label": "K. pneumoniae", "type": "group", "sources": ["K. pneumoniae"]},
-    {"label": "P. aeruginosa", "type": "group", "sources": ["P. aeruginosa"]},
-    {"label": A_BAUMANNII_MERGED_NAME, "type": "group", "sources": [A_BAUMANNII_MERGED_NAME]},
-    {"label": ACINETOBACTER_SPP_MERGED_NAME, "type": "group", "sources": [ACINETOBACTER_SPP_MERGED_NAME]},
-    {"label": "E. cloacae", "type": "group", "sources": ["E. cloacae"]},
-    {"label": "S. marcescens", "type": "group", "sources": ["S. marcescens"]},
-    {"label": "C. albicans", "type": "group", "sources": ["C. albicans"]},
-    {"label": "Yeast-like", "type": "group", "sources": ["Yeast-like"]},
-    {"label": "C. tropicalis", "type": "group", "sources": ["C. tropicalis"]},
-    {"label": "C. glabrata", "type": "group", "sources": ["C. glabrata"]},
-    {"label": "C. parapsilosis", "type": "group", "sources": ["C. parapsilosis"]},
-    {"label": "other Candida", "type": "group", "sources": ["other Candida"]},
-    {"label": "other fungi", "type": "group", "sources": ["other fungi"]},
+    {"label": "E. coli", "match_type": "group", "targets": ["E. coli"]},
+    {"label": "S. aureus", "match_type": "group", "targets": ["S. aureus"]},
+    {"label": "P. aeruginosa", "match_type": "group", "targets": ["P. aeruginosa"]},
+    {"label": "K. pneumoniae", "match_type": "group", "targets": ["K. pneumoniae"]},
+    {"label": "E. faecalis", "match_type": "group", "targets": ["E. faecalis"]},
     {
-        "label": "A. baumannii+Acinetobacter spp.",
-        "type": "sum",
-        "sources": [A_BAUMANNII_MERGED_NAME, ACINETOBACTER_SPP_MERGED_NAME],
+        "label": "A. baumannii + Acinetobacter spp.",
+        "match_type": "group",
+        "targets": [A_BAUMANNII_MERGED_NAME, ACINETOBACTER_SPP_MERGED_NAME],
     },
+    {"label": "Coag. (-) staphylococcus", "match_type": "group", "targets": ["CONS"]},
+    {"label": "C. albicans +Yeast-like", "match_type": "group", "targets": ["C. albicans", "Yeast-like"]},
+    {"label": "E. cloacae", "match_type": "group", "targets": ["E. cloacae"]},
+    {"label": "S. marcescens", "match_type": "group", "targets": ["S. marcescens"]},
+    {"label": "E. faecium", "match_type": "group", "targets": ["E. faecium"]},
+    {"label": "C. tropicalis", "match_type": "group", "targets": ["C. tropicalis"]},
+    {"label": "C. glabrata", "match_type": "group", "targets": ["C. glabrata"]},
+    {"label": "S. maltophilia", "match_type": "species", "targets": ["Stenotrophomonas maltophilia (Xanthomonas maltophilia)", "Stenotrophomonas maltophilia"]},
+    {"label": "P. mirabilis", "match_type": "species", "targets": ["Proteus mirabilis"]},
     {
-        "label": "C. albicans+Yeast-like",
-        "type": "sum",
-        "sources": ["C. albicans", "Yeast-like"],
-    },
-    {
-        "label": "All Candida",
-        "type": "sum",
-        "sources": ["C. albicans", "C. tropicalis", "C. glabrata", "C. parapsilosis", "other Candida"],
-    },
-    {
-        "label": "All fungi",
-        "type": "sum",
-        "sources": [
-            "C. albicans", "C. tropicalis", "C. glabrata",
-            "C. parapsilosis", "other Candida", "Yeast-like", "other fungi",
+        "label": "Viridans streptococcus",
+        "match_type": "contains",
+        "targets": [
+            "Viridans", "Streptococcus anginosus", "Streptococcus constellatus",
+            "Streptococcus mitis", "Streptococcus oralis", "Streptococcus vestibularis",
+            "Streptococcus salivarius", "Streptococcus sanguinis", "Streptococcus mutans",
+            "Streptococcus gordonii", "Streptococcus intermedius",
         ],
     },
+    {"label": "S. epidermidis", "match_type": "species", "targets": ["Staphylococcus epidermidis"]},
+    {"label": "Prevotella spp.", "match_type": "contains", "targets": ["Prevotella"]},
+    {"label": "B. fragilis", "match_type": "species", "targets": ["Bacteroides fragilis"]},
+    {"label": "B. thetaiotaomicron", "match_type": "species", "targets": ["Bacteroides thetaiotaomicron"]},
+    {"label": "Peptostreptococcus spp.", "match_type": "contains", "targets": ["Peptostreptococcus", "Peptoniphilus indolicus"]},
+    {"label": "C. albicans", "match_type": "group", "targets": ["C. albicans"]},
+    {"label": "Yeast-like", "match_type": "group", "targets": ["Yeast-like"]},
+    {"label": "A. baumannii", "match_type": "group", "targets": [A_BAUMANNII_MERGED_NAME]},
+    {"label": "Acinetobacter spp.", "match_type": "group", "targets": [ACINETOBACTER_SPP_MERGED_NAME]},
+    {"label": "總菌株數", "match_type": "all", "targets": []},
 ]
 
 # ---------------------------------------------------------------------------

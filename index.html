@@ -1090,6 +1090,28 @@
       return sum;
     }
 
+    function computeSingleSpeciesRow(mergedList, spec) {
+      const agg = { Total: 0, BSI: 0, UTI: 0, SSI: 0, CVS: 0, SKN: 0, Others: 0 };
+      const mtype = spec.match_type;
+      const targets = spec.targets || [];
+      for (const row of mergedList) {
+        let hit = false;
+        if (mtype === "group") hit = targets.includes(row.報表對應群組);
+        else if (mtype === "species") hit = targets.includes(row.合併菌種);
+        else if (mtype === "contains") hit = targets.some(t => row.合併菌種.includes(t));
+        else if (mtype === "all") hit = true;
+        if (!hit) continue;
+        agg.Total += row.數量;
+        agg.BSI += row.BSI;
+        agg.UTI += row.UTI;
+        agg.SSI += row.SSI;
+        agg.CVS += row.CVS;
+        agg.SKN += row.SKN;
+        agg.Others += row.數量 - (row.BSI + row.UTI + row.SSI + row.CVS + row.SKN);
+      }
+      return agg;
+    }
+
     function updateKpis() {
       const { allBac, wardList } = computedState;
       const totBac = allBac.reduce((s, r) => s + r.數量, 0);
@@ -1202,22 +1224,11 @@
           options: { plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true } } },
         });
       } else if (activeTab === "單一菌種23頁_合併總數") {
-        const grpTotals = {};
-        for (const r of mergedList) {
-          if (!grpTotals[r.報表對應群組]) grpTotals[r.報表對應群組] = { Total: 0, BSI: 0, UTI: 0, SSI: 0, CVS: 0, SKN: 0, Others: 0 };
-          const g = grpTotals[r.報表對應群組];
-          g.Total += r.數量;
-          g.BSI += r.BSI; g.UTI += r.UTI; g.SSI += r.SSI; g.CVS += r.CVS; g.SKN += r.SKN;
-          g.Others += r.數量 - (r.BSI + r.UTI + r.SSI + r.CVS + r.SKN);
-        }
         const rowsHtml = R.SINGLE_SPECIES_SUMMARY_ROWS.map(spec => {
-          const agg = { Total: 0, BSI: 0, UTI: 0, SSI: 0, CVS: 0, SKN: 0, Others: 0 };
-          for (const src of spec.sources) {
-            const s = grpTotals[src];
-            if (s) for (const k in agg) agg[k] += s[k];
-          }
+          const agg = computeSingleSpeciesRow(mergedList, spec);
           const pct = (v) => agg.Total > 0 ? (v / agg.Total * 100).toFixed(1) : "0.0";
-          return `<tr>
+          const rowCls = spec.match_type === "all" ? ' class="total-row"' : "";
+          return `<tr${rowCls}>
             <td>${spec.label}</td><td class="num">${yearInt}</td>
             <td class="num">${agg.Total}</td><td class="num">${agg.BSI}</td><td class="num">${agg.UTI}</td>
             <td class="num">${agg.SSI}</td><td class="num">${agg.CVS}</td><td class="num">${agg.SKN}</td>
@@ -1484,17 +1495,10 @@
         ws2.getCell("A1").font = fontTitle;
         ws2.getRow(4).values = ["群組/工作表", "年度", "Total", "BSI", "UTI", "SSI", "CVS", "SKN", "Others", "Total_校對", "BSI_%", "UTI_%", "SSI_%", "CVS_%", "SKN_%", "Others_%"];
         styleHeader(ws2, 4, 16);
-        const grpTotals = {};
-        for (const r of mergedList) {
-          if (!grpTotals[r.報表對應群組]) grpTotals[r.報表對應群組] = { Total: 0, BSI: 0, UTI: 0, SSI: 0, CVS: 0, SKN: 0, Others: 0 };
-          const g = grpTotals[r.報表對應群組];
-          g.Total += r.數量; g.BSI += r.BSI; g.UTI += r.UTI; g.SSI += r.SSI; g.CVS += r.CVS; g.SKN += r.SKN;
-          g.Others += r.數量 - (r.BSI + r.UTI + r.SSI + r.CVS + r.SKN);
-        }
         R.SINGLE_SPECIES_SUMMARY_ROWS.forEach((spec, i) => {
           const r = 5 + i;
-          const agg = { Total: 0, BSI: 0, UTI: 0, SSI: 0, CVS: 0, SKN: 0, Others: 0 };
-          for (const src of spec.sources) if (grpTotals[src]) for (const k in agg) agg[k] += grpTotals[src][k];
+          const agg = computeSingleSpeciesRow(mergedList, spec);
+          const isTotalRow = spec.match_type === "all";
           ws2.getRow(r).values = [
             spec.label, yearInt, agg.Total, agg.BSI, agg.UTI, agg.SSI, agg.CVS, agg.SKN, agg.Others,
             { formula: `SUM(D${r}:I${r})` },
@@ -1506,8 +1510,9 @@
             { formula: `IF(C${r}>0, I${r}/C${r}*100, 0)` },
           ];
           for (let c = 1; c <= 16; c++) {
-            ws2.getCell(r, c).font = fontBody;
+            ws2.getCell(r, c).font = isTotalRow ? fontBold : fontBody;
             ws2.getCell(r, c).border = borderThin;
+            if (isTotalRow) ws2.getCell(r, c).fill = totalFill;
             if (c >= 3 && c <= 10) ws2.getCell(r, c).numFmt = "#,##0";
             if (c >= 11) ws2.getCell(r, c).numFmt = "0.0";
           }

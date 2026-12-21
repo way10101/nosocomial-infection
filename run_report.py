@@ -768,55 +768,64 @@ def build_single_species_summary_sheet(wb: openpyxl.Workbook, year_int: int, df_
         ws.cell(4, c, h)
     style_header_row(ws, 4, len(headers))
 
-    # 先依「報表對應群組」彙總
-    group_totals: Dict[str, Dict[str, int]] = {}
-    if not df_merged.empty:
-        grp_df = df_merged.groupby("報表對應群組")[["數量"] + config.INFECTION_SITES].sum()
-        for grp_name, row in grp_df.iterrows():
-            bsi = int(row["BSI"])
-            uti = int(row["UTI"])
-            ssi = int(row["SSI"])
-            cvs = int(row["CVS"])
-            skn = int(row["SKN"])
-            total = int(row["數量"])
-            others = total - (bsi + uti + ssi + cvs + skn)
-            group_totals[grp_name] = {
-                "Total": total, "BSI": bsi, "UTI": uti, "SSI": ssi,
-                "CVS": cvs, "SKN": skn, "Others": others,
-            }
+    def compute_row(spec: Dict) -> Dict[str, int]:
+        if df_merged.empty:
+            return {"Total": 0, "BSI": 0, "UTI": 0, "SSI": 0, "CVS": 0, "SKN": 0, "Others": 0}
+        mtype = spec["match_type"]
+        targets = spec["targets"]
+        if mtype == "group":
+            sub = df_merged[df_merged["報表對應群組"].isin(targets)]
+        elif mtype == "species":
+            sub = df_merged[df_merged["合併菌種"].isin(targets)]
+        elif mtype == "contains":
+            sub = df_merged[df_merged["合併菌種"].apply(lambda x: any(t in str(x) for t in targets))]
+        elif mtype == "all":
+            sub = df_merged
+        else:
+            sub = df_merged.iloc[0:0]
 
-    zero_dict = {"Total": 0, "BSI": 0, "UTI": 0, "SSI": 0, "CVS": 0, "SKN": 0, "Others": 0}
+        total = int(sub["數量"].sum())
+        bsi = int(sub["BSI"].sum())
+        uti = int(sub["UTI"].sum())
+        ssi = int(sub["SSI"].sum())
+        cvs = int(sub["CVS"].sum())
+        skn = int(sub["SKN"].sum())
+        others = total - (bsi + uti + ssi + cvs + skn)
+        return {
+            "Total": total, "BSI": bsi, "UTI": uti, "SSI": ssi,
+            "CVS": cvs, "SKN": skn, "Others": others,
+        }
 
     for r_idx, spec in enumerate(config.SINGLE_SPECIES_SUMMARY_ROWS, start=5):
-        agg = zero_dict.copy()
-        for src in spec["sources"]:
-            src_vals = group_totals.get(src, zero_dict)
-            for k in agg:
-                agg[k] += src_vals[k]
+        agg = compute_row(spec)
+        is_total_row = spec["match_type"] == "all"
+        row_font = BOLD_FONT if is_total_row else BODY_FONT
 
-        ws.cell(r_idx, 1, spec["label"]).font = BODY_FONT
-        ws.cell(r_idx, 2, year_int).font = BODY_FONT
+        ws.cell(r_idx, 1, spec["label"]).font = row_font
+        ws.cell(r_idx, 2, year_int).font = row_font
         ws.cell(r_idx, 2).alignment = Alignment(horizontal="center")
 
         vals = [agg["Total"], agg["BSI"], agg["UTI"], agg["SSI"], agg["CVS"], agg["SKN"], agg["Others"]]
         for offset, v in enumerate(vals):
             c = ws.cell(r_idx, 3 + offset, v)
-            c.font = BODY_FONT
+            c.font = row_font
             c.number_format = "#,##0"
 
         # Total_校對
         c_chk = ws.cell(r_idx, 10, f"=SUM(D{r_idx}:I{r_idx})")
-        c_chk.font = BODY_FONT
+        c_chk.font = row_font
         c_chk.number_format = "#,##0"
 
         # 百分比公式 (BSI_% .. Others_%)
         for col_offset, col_letter in enumerate(["D", "E", "F", "G", "H", "I"]):
             c_pct = ws.cell(r_idx, 11 + col_offset, f"=IF(C{r_idx}>0, {col_letter}{r_idx}/C{r_idx}*100, 0)")
-            c_pct.font = BODY_FONT
+            c_pct.font = row_font
             c_pct.number_format = "0.0"
 
         for c in range(1, len(headers) + 1):
             ws.cell(r_idx, c).border = BORDER_ALL
+            if is_total_row:
+                ws.cell(r_idx, c).fill = TOTAL_FILL
 
     auto_fit_columns(ws)
     ws.column_dimensions["A"].width = 32
