@@ -626,6 +626,50 @@
       return out;
     }
 
+    function splitTxtLine(line, delimiter) {
+      if (delimiter !== ",") {
+        return line.split(delimiter).map(stripNoneWrapper);
+      }
+      // 逗號分隔時，將「None...None」視為文字辨識符號，避免 mCIM(+),eCIM(+) 內部的逗號被誤切為兩欄
+      const fields = [];
+      const n = line.length;
+      let i = 0;
+      while (i < n) {
+        if (line.startsWith("None", i)) {
+          let j = i + 4;
+          let foundEnd = -1;
+          while (true) {
+            const idx = line.indexOf("None", j);
+            if (idx === -1) break;
+            const after = idx + 4;
+            if (after === n || line[after] === ",") {
+              foundEnd = idx;
+              break;
+            }
+            j = idx + 1;
+          }
+          if (foundEnd !== -1) {
+            fields.push(line.slice(i + 4, foundEnd).trim());
+            i = foundEnd + 4;
+            if (i < n && line[i] === ",") {
+              i += 1;
+              if (i === n) fields.push("");
+            }
+            continue;
+          }
+        }
+        const commaIdx = line.indexOf(",", i);
+        if (commaIdx === -1) {
+          fields.push(stripNoneWrapper(line.slice(i)));
+          break;
+        }
+        fields.push(stripNoneWrapper(line.slice(i, commaIdx)));
+        i = commaIdx + 1;
+        if (i === n) fields.push("");
+      }
+      return fields;
+    }
+
     function loadTxtAsSheet(buf) {
       const text = decodeTxtBuffer(buf);
       const lines = text.split(/\r?\n/).map(ln => ln.replace(/\r$/, "")).filter(ln => ln.trim() !== "");
@@ -637,7 +681,7 @@
       const tabCount = (sample.match(/\t/g) || []).length;
       const delimiter = (commaCount >= tabCount && commaCount > 0) ? "," : "\t";
 
-      let rows = lines.map(ln => ln.split(delimiter).map(stripNoneWrapper));
+      let rows = lines.map(ln => splitTxtLine(ln, delimiter));
 
       let isSparseWard = false;
       for (const r of rows.slice(0, 10)) {

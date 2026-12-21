@@ -29,7 +29,8 @@ window.NI_RULES = {
 
   NAME_CLEAN_REGEXES: [
     /\s*\(Enterobacter aerogenes-CR strain\)/g,
-    /\s*mCIM\([+-]\)/g,
+    /\s*mCIM\([+-]\)(?:\s*,\s*eCIM\([+-]\))?/g,
+    /\s*eCIM\([+-]\)/g,
     /\s*--CR strain/g,
     /\s*-\s*CR strain/g,
     /\s*-MDR strain/g,

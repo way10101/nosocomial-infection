@@ -48,7 +48,8 @@ MRSA_PATTERNS = ["(MRSA)"]
 # 去除抗藥性與分型標記，還原基礎學名時需移除的片段
 NAME_CLEAN_REGEXES = [
     r"\s*\(Enterobacter aerogenes-CR strain\)",
-    r"\s*mCIM\([+-]\)",
+    r"\s*mCIM\([+-]\)(?:\s*,\s*eCIM\([+-]\))?",
+    r"\s*eCIM\([+-]\)",
     r"\s*--CR strain",
     r"\s*-\s*CR strain",
     r"\s*-MDR strain",

@@ -152,7 +152,45 @@ def _strip_none_wrapper(val: str) -> str:
 
 
 def _split_txt_line(line: str, delimiter: str) -> List[str]:
-    return [_strip_none_wrapper(tok) for tok in line.split(delimiter)]
+    if delimiter != ",":
+        return [_strip_none_wrapper(tok) for tok in line.split(delimiter)]
+
+    # 逗號分隔時，將「None...None」視為文字辨識符號（類似 CSV 引號），
+    # 避免欄位內的逗號（如 mCIM(+),eCIM(+)）被誤切為兩欄
+    fields: List[str] = []
+    n = len(line)
+    i = 0
+    while i < n:
+        if line.startswith("None", i):
+            j = i + 4
+            found_end = -1
+            while True:
+                idx = line.find("None", j)
+                if idx == -1:
+                    break
+                after = idx + 4
+                if after == n or line[after] == ",":
+                    found_end = idx
+                    break
+                j = idx + 1
+            if found_end != -1:
+                fields.append(line[i + 4:found_end].strip())
+                i = found_end + 4
+                if i < n and line[i] == ",":
+                    i += 1
+                    if i == n:
+                        fields.append("")
+                continue
+
+        comma_idx = line.find(",", i)
+        if comma_idx == -1:
+            fields.append(_strip_none_wrapper(line[i:]))
+            break
+        fields.append(_strip_none_wrapper(line[i:comma_idx]))
+        i = comma_idx + 1
+        if i == n:
+            fields.append("")
+    return fields
 
 
 def _normalize_ward_txt_rows(rows: List[List[str]]) -> List[List[str]]:
