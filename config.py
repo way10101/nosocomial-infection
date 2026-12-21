@@ -99,6 +99,13 @@ EXACT_SPECIES_TO_GROUP = {
 # 屬於 other Candida 群組的非 Candida 開頭同義學名
 OTHER_CANDIDA_EXTRA_NAMES = {
     "Kodamaea ohmeri(Pichia ohmeri)",
+    "Kodamaea ohmeri",
+    "Clavispora lusitaniae",
+    "Cyberlindnera fabianii",
+    "Meyerozyma guilliermondii",
+    "Pichia kudriavzevii",
+    "Pichia norvegensis",
+    "Yarrowia lipolytica",
 }
 
 # 單一菌種23頁_合併總數 工作表固定列順序
@@ -205,7 +212,7 @@ SSI_SPECIES_LIST = [
     {"label": "E. faecalis", "match_type": "species", "targets": ["Enterococcus faecalis"]},
     {"label": "K. pneumoniae", "match_type": "species", "targets": ["Klebsiella pneumoniae"]},
     {"label": "P. aeruginosa", "match_type": "species", "targets": ["Pseudomonas aeruginosa"]},
-    {"label": "Peptostreptococcus sp.", "match_type": "contains", "targets": ["Peptostreptococcus"]},
+    {"label": "Peptostreptococcus sp.", "match_type": "contains", "targets": ["Peptostreptococcus", "Peptoniphilus indolicus"]},
     {"label": "Prevotella sp.", "match_type": "contains", "targets": ["Prevotella"]},
     {"label": "S. aureus", "match_type": "species", "targets": ["Staphylococcus aureus"]},
     {"label": "S. marcescens", "match_type": "species", "targets": ["Serratia marcescens"]},

@@ -145,10 +145,15 @@ def classify_resistance(raw_name: str) -> str:
     return "一般菌株"
 
 
+TRAILING_SYNONYM_RE = re.compile(r"\s*\([^)]+\)\s*$")
+
+
 def normalize_species_name(raw_name: str) -> str:
     name = raw_name.strip()
     for pattern in config.NAME_CLEAN_REGEXES:
         name = re.sub(pattern, "", name).strip()
+    # 去除尾端舊名／同義學名括號，例如 Citrobacter koseri (Citrobacter diversus) -> Citrobacter koseri
+    name = TRAILING_SYNONYM_RE.sub("", name).strip()
     # 合併 Acinetobacter baumannii 複合群與其他 Acinetobacter 屬
     if name in config.A_BAUMANNII_SPECIES:
         return config.A_BAUMANNII_MERGED_NAME
@@ -157,13 +162,17 @@ def normalize_species_name(raw_name: str) -> str:
     return name
 
 
-def map_report_group(merged_species: str, category: str) -> str:
+def map_report_group(merged_species: str, category: str, raw_name: str = "") -> str:
     if merged_species in config.EXACT_SPECIES_TO_GROUP:
         return config.EXACT_SPECIES_TO_GROUP[merged_species]
     if category == "革蘭氏陽性菌" and merged_species.startswith("Staphylococcus "):
         return "CONS"
     if category == "真菌":
-        if merged_species in config.OTHER_CANDIDA_EXTRA_NAMES or "Candida" in merged_species:
+        if (
+            merged_species in config.OTHER_CANDIDA_EXTRA_NAMES
+            or "Candida" in merged_species
+            or "Candida" in raw_name
+        ):
             return "other Candida"
         return "other fungi"
     return "其他細菌"
@@ -315,6 +324,11 @@ def parse_bacteria_sheet(
                 ))
 
         merged_sp = normalize_species_name(raw_name_str)
+        # 檢查是否有去除尾端同義學名括號（排除抗藥/分型標記）
+        cleaned_no_res = raw_name_str
+        for pattern in config.NAME_CLEAN_REGEXES:
+            cleaned_no_res = re.sub(pattern, "", cleaned_no_res).strip()
+        synonym_stripped = TRAILING_SYNONYM_RE.search(cleaned_no_res) is not None
 
         rec = {
             "原始菌名": raw_name_str,
@@ -322,6 +336,7 @@ def parse_bacteria_sheet(
             "抗藥類別": res_type,
             "大類": "未分類",
             "數量": qty,
+            "_synonym_note": (raw_name_str, merged_sp, r) if synonym_stripped else None,
         }
         rec.update(site_counts)
         current_block.append(rec)
@@ -337,8 +352,28 @@ def parse_bacteria_sheet(
         ))
         records.extend(current_block)
 
+    synonym_merges: List[Tuple[str, str, int]] = []
     for rec in records:
-        rec["報表對應群組"] = map_report_group(rec["合併菌種"], rec["大類"])
+        rec["報表對應群組"] = map_report_group(rec["合併菌種"], rec["大類"], rec["原始菌名"])
+        note = rec.pop("_synonym_note", None)
+        if note is not None:
+            synonym_merges.append(note)
+
+    if synonym_merges:
+        unique_pairs = []
+        seen_pairs = set()
+        for orig, target, row_num in synonym_merges:
+            pair = (orig, target)
+            if pair not in seen_pairs:
+                seen_pairs.add(pair)
+                unique_pairs.append(f"列{row_num}: {orig} → {target}")
+        preview = "；".join(unique_pairs[:8])
+        if len(unique_pairs) > 8:
+            preview += f" ...（共 {len(unique_pairs)} 種）"
+        issues.append(make_issue(
+            "info", file_name, "-", "同義學名合併提示", f"共 {len(unique_pairs)} 種",
+            f"已自動去除括號內舊名／同義學名並合併計算：{preview}"
+        ))
 
     if ecim_fixed_rows:
         row_preview = ", ".join(str(x) for x in ecim_fixed_rows[:12])

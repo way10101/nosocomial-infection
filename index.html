@@ -545,21 +545,25 @@
       return "一般菌株";
     }
 
+    const TRAILING_SYNONYM_RE = /\s*\([^)]+\)\s*$/;
+
     function normalizeSpeciesName(rawName) {
       let name = rawName.trim();
       for (const re of R.NAME_CLEAN_REGEXES) {
         name = name.replace(re, "").trim();
       }
+      // 去除尾端舊名／同義學名括號，例如 Citrobacter koseri (Citrobacter diversus) -> Citrobacter koseri
+      name = name.replace(TRAILING_SYNONYM_RE, "").trim();
       if (R.A_BAUMANNII_SPECIES.has(name)) return R.A_BAUMANNII_MERGED_NAME;
       if (name.startsWith("Acinetobacter ")) return R.ACINETOBACTER_SPP_MERGED_NAME;
       return name;
     }
 
-    function mapReportGroup(mergedSpecies, category) {
+    function mapReportGroup(mergedSpecies, category, rawName = "") {
       if (R.EXACT_SPECIES_TO_GROUP[mergedSpecies]) return R.EXACT_SPECIES_TO_GROUP[mergedSpecies];
       if (category === "革蘭氏陽性菌" && mergedSpecies.startsWith("Staphylococcus ")) return "CONS";
       if (category === "真菌") {
-        if (R.OTHER_CANDIDA_EXTRA_NAMES.has(mergedSpecies) || mergedSpecies.includes("Candida")) {
+        if (R.OTHER_CANDIDA_EXTRA_NAMES.has(mergedSpecies) || mergedSpecies.includes("Candida") || rawName.includes("Candida")) {
           return "other Candida";
         }
         return "other fungi";
@@ -733,12 +737,18 @@
             }
           }
 
+          const mergedSp = normalizeSpeciesName(rawNameStr);
+          let cleanedNoRes = rawNameStr;
+          for (const re of R.NAME_CLEAN_REGEXES) cleanedNoRes = cleanedNoRes.replace(re, "").trim();
+          const synonymStripped = TRAILING_SYNONYM_RE.test(cleanedNoRes);
+
           block.push({
             原始菌名: rawNameStr,
-            合併菌種: normalizeSpeciesName(rawNameStr),
+            合併菌種: mergedSp,
             抗藥類別: resType,
             大類: "未分類",
             數量: qty,
+            _synonymNote: synonymStripped ? { orig: rawNameStr, target: mergedSp, row: r } : null,
             ...siteCounts,
           });
         }
@@ -748,7 +758,29 @@
           issues.push(makeIssue("warning", fileName, null, "大類歸屬提醒", preview, "檔案末端缺少「小計 ...」分區列，上述菌株已暫時歸類為「未分類」，可能不會計入總覽四大類。"));
           records.push(...block);
         }
-        for (const rec of records) rec.報表對應群組 = mapReportGroup(rec.合併菌種, rec.大類);
+
+        const synonymMerges = [];
+        for (const rec of records) {
+          rec.報表對應群組 = mapReportGroup(rec.合併菌種, rec.大類, rec.原始菌名);
+          if (rec._synonymNote) {
+            synonymMerges.push(rec._synonymNote);
+          }
+          delete rec._synonymNote;
+        }
+
+        if (synonymMerges.length > 0) {
+          const uniquePairs = [];
+          const seenPairs = new Set();
+          for (const m of synonymMerges) {
+            const key = `${m.orig}||${m.target}`;
+            if (!seenPairs.has(key)) {
+              seenPairs.add(key);
+              uniquePairs.push(`列${m.row}: ${m.orig} → ${m.target}`);
+            }
+          }
+          const preview = uniquePairs.slice(0, 8).join("；") + (uniquePairs.length > 8 ? ` ...（共 ${uniquePairs.length} 種）` : "");
+          issues.push(makeIssue("info", fileName, "-", "同義學名合併提示", `共 ${uniquePairs.length} 種`, `已自動去除括號內舊名／同義學名並合併計算：${preview}`));
+        }
 
         if (ecimFixedRows.length > 0) {
           const rowPreview = ecimFixedRows.slice(0, 12).join(", ") + (ecimFixedRows.length > 12 ? ` ...（共 ${ecimFixedRows.length} 列）` : "");

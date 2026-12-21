@@ -71,6 +71,13 @@ window.NI_RULES = {
 
   OTHER_CANDIDA_EXTRA_NAMES: new Set([
     "Kodamaea ohmeri(Pichia ohmeri)",
+    "Kodamaea ohmeri",
+    "Clavispora lusitaniae",
+    "Cyberlindnera fabianii",
+    "Meyerozyma guilliermondii",
+    "Pichia kudriavzevii",
+    "Pichia norvegensis",
+    "Yarrowia lipolytica",
   ]),
 
   SINGLE_SPECIES_SUMMARY_ROWS: [
@@ -160,7 +167,7 @@ window.NI_RULES = {
       { label: "E. faecalis", match_type: "species", targets: ["Enterococcus faecalis"] },
       { label: "K. pneumoniae", match_type: "species", targets: ["Klebsiella pneumoniae"] },
       { label: "P. aeruginosa", match_type: "species", targets: ["Pseudomonas aeruginosa"] },
-      { label: "Peptostreptococcus sp.", match_type: "contains", targets: ["Peptostreptococcus"] },
+      { label: "Peptostreptococcus sp.", match_type: "contains", targets: ["Peptostreptococcus", "Peptoniphilus indolicus"] },
       { label: "Prevotella sp.", match_type: "contains", targets: ["Prevotella"] },
       { label: "S. aureus", match_type: "species", targets: ["Staphylococcus aureus"] },
       { label: "S. marcescens", match_type: "species", targets: ["Serratia marcescens"] },
