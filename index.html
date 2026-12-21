@@ -1132,7 +1132,7 @@
 
     function getSheetNames(yearInt) {
       return [
-        "總覽", "單一菌種23頁_合併總數",
+        "原始資料", "總覽", "單一菌種23頁_合併總數",
         `BSI_${yearInt}`, `UTI_${yearInt}`, `SSI_${yearInt}`, `LRI_${yearInt}`,
         "CR_MDR_VR明細", "部位與千人日率", "菌種合併明細", "病房明細",
       ];
@@ -1157,7 +1157,34 @@
       const el = document.getElementById("tabContent");
       if (categoryChart) { categoryChart.destroy(); categoryChart = null; }
 
-      if (activeTab === "總覽") {
+      if (activeTab === "原始資料") {
+        let html = "";
+        if (allBac.length > 0) {
+          html += `
+            <div class="section-heading">一、原始菌種報表資料（已自動修正 eCIM 右偏，共 ${allBac.length} 筆）</div>
+            <div class="table-wrap" style="max-height:360px;margin-bottom:16px;"><table>
+              <tr><th>原始菌名</th><th>大類</th><th>抗藥類別</th><th class="num">數量</th>${R.INFECTION_SITES.map(s => `<th class="num">${s}</th>`).join("")}</tr>
+              ${allBac.map(r => `<tr>
+                <td>${escapeHtml(r.原始菌名)}</td><td>${escapeHtml(r.大類)}</td><td>${escapeHtml(r.抗藥類別)}</td><td class="num">${r.數量}</td>
+                ${R.INFECTION_SITES.map(s => `<td class="num">${r[s]}</td>`).join("")}
+              </tr>`).join("")}
+            </table></div>
+          `;
+        }
+        if (wardList.length > 0) {
+          html += `
+            <div class="section-heading">二、原始病房報表資料（共 ${wardList.length} 筆）</div>
+            <div class="table-wrap" style="max-height:360px;"><table>
+              <tr><th>病房</th><th class="num">感染人次</th><th class="num">佔床日數</th><th class="num">出院人數</th>${R.INFECTION_SITES.map(s => `<th class="num">${s}</th>`).join("")}</tr>
+              ${wardList.map(r => `<tr>
+                <td>${escapeHtml(r.病房)}</td><td class="num">${r.感染人次}</td><td class="num">${r.佔床日數.toLocaleString()}</td><td class="num">${r.出院人數.toLocaleString()}</td>
+                ${R.INFECTION_SITES.map(s => `<td class="num">${r[s]}</td>`).join("")}
+              </tr>`).join("")}
+            </table></div>
+          `;
+        }
+        el.innerHTML = html || "<p>尚無資料</p>";
+      } else if (activeTab === "總覽") {
         const catMap = {};
         for (const c of R.CATEGORY_DISPLAY_ORDER) catMap[c] = 0;
         for (const r of allBac) catMap[r.大類] = (catMap[r.大類] || 0) + r.數量;
@@ -1414,6 +1441,48 @@
           while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); }
           return s;
         };
+
+        // 0. 原始資料（第一頁）
+        const ws0 = wb.addWorksheet("原始資料");
+        let r0 = 1;
+        if (allBac.length > 0) {
+          ws0.getCell(r0, 1).value = "一、原始菌種報表資料（已自動修正 eCIM 右偏）";
+          ws0.getCell(r0, 1).font = fontBold;
+          r0 += 1;
+          const bHdr = ["原始菌名", "大類", "抗藥類別", "數量", ...R.INFECTION_SITES];
+          ws0.getRow(r0).values = bHdr;
+          styleHeader(ws0, r0, bHdr.length);
+          r0 += 1;
+          for (const item of allBac) {
+            ws0.getRow(r0).values = [item.原始菌名, item.大類, item.抗藥類別, item.數量, ...R.INFECTION_SITES.map(s => item[s])];
+            for (let c = 1; c <= bHdr.length; c++) {
+              ws0.getCell(r0, c).font = fontBody;
+              ws0.getCell(r0, c).border = borderThin;
+              if (c >= 4) ws0.getCell(r0, c).numFmt = "#,##0";
+            }
+            r0 += 1;
+          }
+          r0 += 1;
+        }
+        if (wardList.length > 0) {
+          ws0.getCell(r0, 1).value = "二、原始病房報表資料";
+          ws0.getCell(r0, 1).font = fontBold;
+          r0 += 1;
+          const wHdr = ["病房", "感染人次", "佔床日數", "出院人數", ...R.INFECTION_SITES];
+          ws0.getRow(r0).values = wHdr;
+          styleHeader(ws0, r0, wHdr.length, subHeaderFill);
+          r0 += 1;
+          for (const item of wardList) {
+            ws0.getRow(r0).values = [item.病房, item.感染人次, item.佔床日數, item.出院人數, ...R.INFECTION_SITES.map(s => item[s])];
+            for (let c = 1; c <= wHdr.length; c++) {
+              ws0.getCell(r0, c).font = fontBody;
+              ws0.getCell(r0, c).border = borderThin;
+              if (c >= 2) ws0.getCell(r0, c).numFmt = "#,##0";
+            }
+            r0 += 1;
+          }
+        }
+        ws0.getColumn(1).width = 42;
 
         // 1. 總覽
         const ws1 = wb.addWorksheet("總覽");

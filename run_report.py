@@ -629,8 +629,57 @@ def auto_fit_columns(ws, min_width: int = 10, max_width: int = 42):
 
 
 # ---------------------------------------------------------------------------
-# 10 個輸出工作表建構函式
+# 輸出工作表建構函式（首頁為原始資料 + 10 個統計工作表）
 # ---------------------------------------------------------------------------
+def build_raw_data_sheet(wb: openpyxl.Workbook, df_bac: pd.DataFrame, df_ward: pd.DataFrame):
+    ws = wb.create_sheet("原始資料")
+    r_cursor = 1
+
+    if not df_bac.empty:
+        ws.cell(r_cursor, 1, "一、原始菌種報表資料（已自動修正 eCIM 右偏）").font = SECTION_FONT
+        r_cursor += 1
+        bac_headers = ["原始菌名", "大類", "抗藥類別", "數量"] + config.INFECTION_SITES
+        for c, h in enumerate(bac_headers, start=1):
+            ws.cell(r_cursor, c, h)
+        style_header_row(ws, r_cursor, len(bac_headers))
+        r_cursor += 1
+        for _, row in df_bac.iterrows():
+            ws.cell(r_cursor, 1, row.get("原始菌名", ""))
+            ws.cell(r_cursor, 2, row.get("大類", ""))
+            ws.cell(r_cursor, 3, row.get("抗藥類別", ""))
+            ws.cell(r_cursor, 4, int(row.get("數量", 0))).number_format = "#,##0"
+            for s_idx, s in enumerate(config.INFECTION_SITES):
+                ws.cell(r_cursor, 5 + s_idx, int(row.get(s, 0))).number_format = "#,##0"
+            for c in range(1, len(bac_headers) + 1):
+                ws.cell(r_cursor, c).font = BODY_FONT
+                ws.cell(r_cursor, c).border = BORDER_ALL
+            r_cursor += 1
+        r_cursor += 1
+
+    if not df_ward.empty:
+        ws.cell(r_cursor, 1, "二、原始病房報表資料").font = SECTION_FONT
+        r_cursor += 1
+        ward_headers = ["病房", "感染人次", "佔床日數", "出院人數"] + config.INFECTION_SITES
+        for c, h in enumerate(ward_headers, start=1):
+            ws.cell(r_cursor, c, h)
+        style_header_row(ws, r_cursor, len(ward_headers), fill=SUBHEADER_FILL)
+        r_cursor += 1
+        for _, row in df_ward.iterrows():
+            ws.cell(r_cursor, 1, row.get("病房", ""))
+            ws.cell(r_cursor, 2, int(row.get("感染人次", 0))).number_format = "#,##0"
+            ws.cell(r_cursor, 3, int(row.get("佔床日數", 0))).number_format = "#,##0"
+            ws.cell(r_cursor, 4, int(row.get("出院人數", 0))).number_format = "#,##0"
+            for s_idx, s in enumerate(config.INFECTION_SITES):
+                ws.cell(r_cursor, 5 + s_idx, int(row.get(s, 0))).number_format = "#,##0"
+            for c in range(1, len(ward_headers) + 1):
+                ws.cell(r_cursor, c).font = BODY_FONT
+                ws.cell(r_cursor, c).border = BORDER_ALL
+            r_cursor += 1
+
+    auto_fit_columns(ws, min_width=8)
+    ws.column_dimensions["A"].width = 42
+
+
 def build_overview_sheet(
     wb: openpyxl.Workbook,
     year_str: str,
@@ -1209,10 +1258,11 @@ def main():
     else:
         df_ward = pd.DataFrame(columns=["病房", "感染人次", "佔床日數", "出院人數"] + config.INFECTION_SITES)
 
-    # 產生 10 個工作表
+    # 產生工作表（第一頁為原始資料 + 10 個彙總/明細工作表）
     wb_out = openpyxl.Workbook()
     wb_out.remove(wb_out.active)
 
+    build_raw_data_sheet(wb_out, df_bac, df_ward)
     build_overview_sheet(wb_out, str(year_int), campus_str, df_bac, df_ward)
     build_single_species_summary_sheet(wb_out, year_int, df_merged)
     build_site_species_sheets(wb_out, year_int, df_merged)

@@ -164,11 +164,12 @@ else:
     df_ward = pd.DataFrame(columns=["病房", "感染人次", "佔床日數", "出院人數"] + config.INFECTION_SITES)
 
 # ---------------------------------------------------------------------------
-# 產生完整 10 工作表 Excel (記憶體 BytesIO)
+# 產生工作表（第一頁為原始資料 + 10 個彙總/明細工作表）
 # ---------------------------------------------------------------------------
 wb_out = openpyxl.Workbook()
 wb_out.remove(wb_out.active)
 
+rr.build_raw_data_sheet(wb_out, df_bac, df_ward)
 rr.build_overview_sheet(wb_out, str(year_int), campus_str, df_bac, df_ward)
 rr.build_single_species_summary_sheet(wb_out, year_int, df_merged)
 rr.build_site_species_sheets(wb_out, year_int, df_merged)
@@ -212,12 +213,20 @@ with c5:
     )
 
 # ---------------------------------------------------------------------------
-# 10 個工作表即時預覽
+# 工作表即時預覽（第一頁：原始資料）
 # ---------------------------------------------------------------------------
 sheet_names = wb_out.sheetnames
 tabs = st.tabs(sheet_names)
 
-with tabs[0]:  # 總覽
+with tabs[0]:  # 原始資料
+    if not df_bac.empty:
+        st.subheader("一、原始菌種報表資料（已自動修正 eCIM 右偏）")
+        st.dataframe(df_bac[["原始菌名", "大類", "抗藥類別", "數量"] + config.INFECTION_SITES], use_container_width=True, hide_index=True)
+    if not df_ward.empty:
+        st.subheader("二、原始病房報表資料")
+        st.dataframe(df_ward[["病房", "感染人次", "佔床日數", "出院人數"] + config.INFECTION_SITES], use_container_width=True, hide_index=True)
+
+with tabs[1]:  # 總覽
     col_l, col_r = st.columns(2)
     with col_l:
         st.subheader("一、全院細菌大類分佈")
@@ -247,19 +256,19 @@ with tabs[0]:  # 總覽
         )
         st.bar_chart(chart_df)
 
-with tabs[1]:  # 單一菌種23頁_合併總數
+with tabs[2]:  # 單一菌種23頁_合併總數
     ws2 = wb_out["單一菌種23頁_合併總數"]
     headers2 = [ws2.cell(4, c).value for c in range(1, 10)]
     rows2 = [[ws2.cell(r, c).value for c in range(1, 10)] for r in range(5, ws2.max_row + 1)]
     st.dataframe(pd.DataFrame(rows2, columns=headers2), use_container_width=True, hide_index=True)
 
-for idx, sname in enumerate([f"BSI_{year_int}", f"UTI_{year_int}", f"SSI_{year_int}", f"LRI_{year_int}"], start=2):
+for idx, sname in enumerate([f"BSI_{year_int}", f"UTI_{year_int}", f"SSI_{year_int}", f"LRI_{year_int}"], start=3):
     with tabs[idx]:
         ws_s = wb_out[sname]
         rows_s = [{"年度 / 菌種": ws_s.cell(r, 1).value, str(year_int): ws_s.cell(r, 2).value} for r in range(5, ws_s.max_row + 1)]
         st.dataframe(pd.DataFrame(rows_s), use_container_width=True, hide_index=True)
 
-with tabs[6]:  # CR_MDR_VR明細
+with tabs[7]:  # CR_MDR_VR明細
     ws7 = wb_out["CR_MDR_VR明細"]
     hdr7 = [ws7.cell(3, c).value for c in range(1, ws7.max_column + 1)]
     rows7 = []
@@ -272,7 +281,7 @@ with tabs[6]:  # CR_MDR_VR明細
         rows7.append(row_d)
     st.dataframe(pd.DataFrame(rows7, columns=hdr7), use_container_width=True, hide_index=True)
 
-with tabs[7]:  # 部位與千人日率
+with tabs[8]:  # 部位與千人日率
     site_sums = {s: int(df_ward[s].sum()) if not df_ward.empty else 0 for s in config.INFECTION_SITES}
     df_site_rate = pd.DataFrame([
         {"項目": "各部位感染人次", **site_sums, "total": tot_inf, "總佔床數": tot_bed},
@@ -281,10 +290,10 @@ with tabs[7]:  # 部位與千人日率
     ])
     st.dataframe(df_site_rate, use_container_width=True, hide_index=True)
 
-with tabs[8]:  # 菌種合併明細
+with tabs[9]:  # 菌種合併明細
     st.dataframe(df_merged.sort_values(["大類", "合併菌種"]), use_container_width=True, hide_index=True)
 
-with tabs[9]:  # 病房明細
+with tabs[10]:  # 病房明細
     if not df_ward.empty:
         df_w_disp = df_ward.copy()
         df_w_disp.insert(1, "是否ICU(暫估)", df_w_disp["病房"].apply(
