@@ -374,13 +374,13 @@
     <div class="grid-top">
       <div class="card">
         <div class="card-title">
-          <span>1. 上傳原始 Excel 報表（可多選、跨月、不同院區）</span>
+          <span>1. 上傳原始報表（支援 .xlsx 與 .txt，可多選）</span>
           <button class="btn btn-outline" style="padding:4px 10px;font-size:12px;" onclick="clearAllFiles()">清空檔案</button>
         </div>
         <div id="dropZone" class="drop-zone">
-          <strong>點擊或拖曳 .xlsx 檔案至此處</strong>
+          <strong>點擊或拖曳 .xlsx / .txt 檔案至此處</strong>
           <small>系統將依表頭自動分流：「細菌名稱」→ 菌種與抗藥性模組 ｜「病房 + 佔床日數」→ 病房與感染率模組</small>
-          <input id="fileInput" type="file" accept=".xlsx" multiple class="hidden" />
+          <input id="fileInput" type="file" accept=".xlsx,.txt,.TXT" multiple class="hidden" />
         </div>
         <div id="fileList" class="file-list"></div>
       </div>
