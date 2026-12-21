@@ -6,6 +6,7 @@
 所有上傳檔案僅於記憶體中即時處理，不寫入伺服器硬碟。
 """
 
+import importlib
 import io
 import openpyxl
 import pandas as pd
@@ -13,6 +14,9 @@ import streamlit as st
 
 import config
 import run_report as rr
+
+importlib.reload(config)
+importlib.reload(rr)
 
 
 st.set_page_config(
