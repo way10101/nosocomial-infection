@@ -580,10 +580,80 @@
       }
     }
 
+    function stripNoneWrapper(val) {
+      const s = String(val ?? "").trim();
+      if (s === "None") return "";
+      if (s.startsWith("None") && s.endsWith("None") && s.length >= 8) {
+        return s.slice(4, -4).trim();
+      }
+      return s;
+    }
+
+    function normalizeWardTxtRows(rows) {
+      const stdTail = ["病房", "感染人次", "佔床日數", "人日率", "出院人數", "人數率", ...R.INFECTION_SITES];
+      const out = [];
+      for (const row of rows) {
+        if (row.length < 3) continue;
+        const title = row[0] || "";
+        const dateStr = row[1] || "";
+        const tokens = row.slice(2).filter(t => t !== "");
+        if (tokens.length === 0) continue;
+
+        if (tokens.includes("佔床日數") && tokens.includes("BSI")) {
+          out.push([title, dateStr, ...stdTail]);
+          continue;
+        }
+        if (tokens.some(t => t.includes("合計"))) {
+          const nums = [];
+          for (let i = tokens.length - 1; i >= 0; i--) {
+            const t = tokens[i];
+            const chk = parseIntChecked(t);
+            if (chk.ok && !t.includes(".")) {
+              nums.push(t);
+              if (nums.length === R.INFECTION_SITES.length) break;
+            } else if (nums.length > 0) {
+              break;
+            }
+          }
+          if (nums.length === R.INFECTION_SITES.length) {
+            nums.reverse();
+            out.push([title, dateStr, "", "合計", "", "", "", "", ...nums]);
+          }
+          continue;
+        }
+        out.push([title, dateStr, ...tokens]);
+      }
+      return out;
+    }
+
     function loadTxtAsSheet(buf) {
       const text = decodeTxtBuffer(buf);
-      const lines = text.split(/\r?\n/).filter(ln => ln.trim() !== "");
-      const rows = lines.map(ln => ln.split("\t"));
+      const lines = text.split(/\r?\n/).map(ln => ln.replace(/\r$/, "")).filter(ln => ln.trim() !== "");
+      if (lines.length === 0) {
+        return { rowCount: 0, columnCount: 0, getRow: () => ({ getCell: () => ({ value: null }) }) };
+      }
+      const sample = lines.slice(0, 5).join("\n");
+      const commaCount = (sample.match(/,/g) || []).length;
+      const tabCount = (sample.match(/\t/g) || []).length;
+      const delimiter = (commaCount >= tabCount && commaCount > 0) ? "," : "\t";
+
+      let rows = lines.map(ln => ln.split(delimiter).map(stripNoneWrapper));
+
+      let isSparseWard = false;
+      for (const r of rows.slice(0, 10)) {
+        const joined = r.join(" ");
+        if ((r.includes("佔床日數") || joined.includes("佔床日數")) && !r.includes("細菌名稱")) {
+          const bsiCount = r.filter(x => x === "BSI").length;
+          if (r.length > 22 || bsiCount > 1) {
+            isSparseWard = true;
+          }
+          break;
+        }
+      }
+      if (isSparseWard) {
+        rows = normalizeWardTxtRows(rows);
+      }
+
       const maxCol = rows.reduce((m, r) => Math.max(m, r.length), 0);
       return {
         rowCount: rows.length,
@@ -650,7 +720,9 @@
         const vals = [];
         for (let c = 1; c <= maxCol; c++) vals.push(cellStr(row.getCell(c).value));
         if (vals.includes("細菌名稱")) { ftype = "bacteria"; hRow = r; hVals = vals; break; }
-        if (vals.includes("病房") && vals.includes("佔床日數")) { ftype = "ward"; hRow = r; hVals = vals; break; }
+        if ((vals.includes("病房") || (vals[0] && vals[0].includes("各病房"))) && vals.includes("佔床日數")) {
+          ftype = "ward"; hRow = r; hVals = vals; break;
+        }
       }
 
       if (!ftype) {

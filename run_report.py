@@ -142,10 +142,98 @@ def decode_txt_bytes(raw_bytes: bytes) -> str:
     return raw_bytes.decode("cp950", errors="replace")
 
 
+def _strip_none_wrapper(val: str) -> str:
+    s = val.strip()
+    if s == "None":
+        return ""
+    if s.startswith("None") and s.endswith("None") and len(s) >= 8:
+        return s[4:-4].strip()
+    return s
+
+
+def _split_txt_line(line: str, delimiter: str) -> List[str]:
+    return [_strip_none_wrapper(tok) for tok in line.split(delimiter)]
+
+
+def _normalize_ward_txt_rows(rows: List[List[str]]) -> List[List[str]]:
+    """
+    將 Crystal Reports / HIS 匯出、含空白欄位移位的病房 .TXT 列還原為標準 21 欄格式：
+    [標題, 日期, 病房, 感染人次, 佔床日數, 人日率, 出院人數, 人數率, BSI..USI(13欄)]
+    """
+    std_header_tail = [
+        "病房", "感染人次", "佔床日數", "人日率", "出院人數", "人數率",
+    ] + config.INFECTION_SITES
+
+    out_rows: List[List[str]] = []
+    for row in rows:
+        if len(row) < 3:
+            continue
+        title = row[0] if len(row) > 0 else ""
+        date_str = row[1] if len(row) > 1 else ""
+        tokens = [t for t in row[2:] if t != ""]
+        if not tokens:
+            continue
+
+        # 表頭列（含 佔床日數 與 BSI）
+        if "佔床日數" in tokens and "BSI" in tokens:
+            out_rows.append([title, date_str] + std_header_tail)
+            continue
+
+        # 合計列
+        if any("合計" in t for t in tokens):
+            # 取最後 13 個數字作為 BSI..USI
+            nums = []
+            for t in reversed(tokens):
+                _, ok, _ = parse_int_checked(t)
+                if ok and "." not in t:
+                    nums.append(t)
+                    if len(nums) == len(config.INFECTION_SITES):
+                        break
+                elif len(nums) > 0:
+                    break
+            if len(nums) == len(config.INFECTION_SITES):
+                nums.reverse()
+                out_rows.append([title, date_str, "", "合計", "", "", "", ""] + nums)
+            continue
+
+        # 一般病房資料列：病房 + 5 指標 + 13 部位 = 19 個非空欄位
+        if len(tokens) == 19:
+            out_rows.append([title, date_str] + tokens)
+        else:
+            # 若欄位數不同，仍保留原始非空內容以便健檢捕捉異常
+            out_rows.append([title, date_str] + tokens)
+
+    return out_rows
+
+
 def load_txt_as_sheet(raw_bytes: bytes) -> GridSheet:
     text = decode_txt_bytes(raw_bytes)
     lines = [ln.rstrip("\r") for ln in text.splitlines() if ln.strip() != ""]
-    rows = [ln.split("\t") for ln in lines]
+    if not lines:
+        return GridSheet([])
+
+    # 自動偵測分隔符號（逗號 vs Tab）
+    sample = "\n".join(lines[:5])
+    delimiter = "," if (sample.count(",") >= sample.count("\t") and "," in sample) else "\t"
+    rows = [_split_txt_line(ln, delimiter) for ln in lines]
+
+    # 偵測是否為需要欄位對齊的病房報表（表頭含 佔床日數 且不含 細菌名稱）
+    is_sparse_ward = False
+    for r in rows[:10]:
+        joined = " ".join(r)
+        if "佔床日數" in r and "細菌名稱" not in r:
+            # 若表頭有重複部位欄（如 BSI, BSI）或中間夾雜空白欄，執行自動對齊
+            if len(r) > 22 or r.count("BSI") > 1:
+                is_sparse_ward = True
+            break
+        if "各病房" in joined and "佔床日數" in joined:
+            if len(r) > 22 or r.count("BSI") > 1:
+                is_sparse_ward = True
+            break
+
+    if is_sparse_ward:
+        rows = _normalize_ward_txt_rows(rows)
+
     return GridSheet(rows)
 
 
@@ -161,7 +249,7 @@ def detect_file_type(ws) -> Tuple[Optional[str], Optional[int], List]:
         str_vals = [str(v).strip() if v is not None else "" for v in row_vals]
         if "細菌名稱" in str_vals:
             return "bacteria", r, row_vals
-        if "病房" in str_vals and "佔床日數" in str_vals:
+        if ("病房" in str_vals or (str_vals and "各病房" in str_vals[0])) and "佔床日數" in str_vals:
             return "ward", r, row_vals
     return None, None, []
 
