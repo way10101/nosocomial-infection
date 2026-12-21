@@ -412,6 +412,7 @@
             ⬇ 下載統計彙總 (.xlsx)
           </button>
         </div>
+        <div id="downloadStatus" style="margin-top:8px;font-size:12.5px;color:var(--muted);"></div>
       </div>
     </div>
 
@@ -1330,329 +1331,351 @@
     // -----------------------------------------------------------------------
     async function exportExcel() {
       if (!computedState) return;
-      const { yearInt, allBac, mergedList, wardList } = computedState;
-      const campusStr = document.getElementById("campusInput").value.trim();
+      const btn = document.getElementById("downloadBtn");
+      const statusEl = document.getElementById("downloadStatus");
+      btn.disabled = true;
+      btn.textContent = "⏳ 正在產生 Excel...";
+      statusEl.innerHTML = "";
+      try {
+        const { yearInt, allBac, mergedList, wardList } = computedState;
+        const campusStr = document.getElementById("campusInput").value.trim();
 
-      const wb = new ExcelJS.Workbook();
-      const borderThin = {
-        top: { style: "thin", color: { argb: "FFD9D9D9" } },
-        left: { style: "thin", color: { argb: "FFD9D9D9" } },
-        bottom: { style: "thin", color: { argb: "FFD9D9D9" } },
-        right: { style: "thin", color: { argb: "FFD9D9D9" } },
-      };
-      const headerFill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1F4E79" } };
-      const subHeaderFill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF2F5597" } };
-      const totalFill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFD9E1F2" } };
-      const fontTitle = { name: "Microsoft JhengHei", size: 13, bold: true, color: { argb: "FF1F4E79" } };
-      const fontHeader = { name: "Microsoft JhengHei", size: 10, bold: true, color: { argb: "FFFFFFFF" } };
-      const fontBold = { name: "Microsoft JhengHei", size: 10, bold: true };
-      const fontBody = { name: "Microsoft JhengHei", size: 10 };
+        const wb = new ExcelJS.Workbook();
+        const borderThin = {
+          top: { style: "thin", color: { argb: "FFD9D9D9" } },
+          left: { style: "thin", color: { argb: "FFD9D9D9" } },
+          bottom: { style: "thin", color: { argb: "FFD9D9D9" } },
+          right: { style: "thin", color: { argb: "FFD9D9D9" } },
+        };
+        const headerFill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1F4E79" } };
+        const subHeaderFill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF2F5597" } };
+        const totalFill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFD9E1F2" } };
+        const fontTitle = { name: "Microsoft JhengHei", size: 13, bold: true, color: { argb: "FF1F4E79" } };
+        const fontHeader = { name: "Microsoft JhengHei", size: 10, bold: true, color: { argb: "FFFFFFFF" } };
+        const fontBold = { name: "Microsoft JhengHei", size: 10, bold: true };
+        const fontBody = { name: "Microsoft JhengHei", size: 10 };
 
-      const styleHeader = (ws, rowIdx, cols, fill = headerFill) => {
-        const row = ws.getRow(rowIdx);
-        for (let c = 1; c <= cols; c++) {
-          const cell = row.getCell(c);
-          cell.font = fontHeader;
-          cell.fill = fill;
-          cell.alignment = { horizontal: "center", vertical: "center" };
-          cell.border = borderThin;
-        }
-      };
+        const styleHeader = (ws, rowIdx, cols, fill = headerFill) => {
+          const row = ws.getRow(rowIdx);
+          for (let c = 1; c <= cols; c++) {
+            const cell = row.getCell(c);
+            cell.font = fontHeader;
+            cell.fill = fill;
+            cell.alignment = { horizontal: "center", vertical: "center" };
+            cell.border = borderThin;
+          }
+        };
 
-      const colLetter = (n) => {
-        let s = "";
-        while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); }
-        return s;
-      };
+        const colLetter = (n) => {
+          let s = "";
+          while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); }
+          return s;
+        };
 
-      // 1. 總覽
-      const ws1 = wb.addWorksheet("總覽");
-      ws1.getCell("A1").value = `${yearInt} ${campusStr} 醫療照護相關感染統計彙總`.trim();
-      ws1.getCell("A1").font = fontTitle;
-      ws1.getCell("A2").value = "註：BSI / UTI / SSI / LRI 已依各自獨立清單拆表，數值與公式可直接整欄複製貼上。";
-      ws1.getCell("A4").value = "一、全院細菌大類分佈";
-      ws1.getCell("A4").font = fontBold;
-      ws1.getRow(5).values = ["細菌大類", "菌株數", "佔比 (%)"];
-      styleHeader(ws1, 5, 3);
+        // 1. 總覽
+        const ws1 = wb.addWorksheet("總覽");
+        ws1.getCell("A1").value = `${yearInt} ${campusStr} 醫療照護相關感染統計彙總`.trim();
+        ws1.getCell("A1").font = fontTitle;
+        ws1.getCell("A2").value = "註：BSI / UTI / SSI / LRI 已依各自獨立清單拆表，數值與公式可直接整欄複製貼上。";
+        ws1.getCell("A4").value = "一、全院細菌大類分佈";
+        ws1.getCell("A4").font = fontBold;
+        ws1.getRow(5).values = ["細菌大類", "菌株數", "佔比 (%)"];
+        styleHeader(ws1, 5, 3);
 
-      const catMap = {};
-      for (const c of R.CATEGORY_DISPLAY_ORDER) catMap[c] = 0;
-      for (const r of allBac) catMap[r.大類] = (catMap[r.大類] || 0) + r.數量;
+        const catMap = {};
+        for (const c of R.CATEGORY_DISPLAY_ORDER) catMap[c] = 0;
+        for (const r of allBac) catMap[r.大類] = (catMap[r.大類] || 0) + r.數量;
 
-      R.CATEGORY_DISPLAY_ORDER.forEach((cat, i) => {
-        const r = 6 + i;
-        ws1.getCell(r, 1).value = cat;
-        ws1.getCell(r, 2).value = catMap[cat];
-        ws1.getCell(r, 2).numFmt = "#,##0";
-        ws1.getCell(r, 3).value = { formula: `IF($B$10>0, B${r}/$B$10, 0)` };
-        ws1.getCell(r, 3).numFmt = "0.0%";
-        for (let c = 1; c <= 3; c++) { ws1.getCell(r, c).font = fontBody; ws1.getCell(r, c).border = borderThin; }
-      });
-      ws1.getCell(10, 1).value = "總菌株數";
-      ws1.getCell(10, 2).value = { formula: "SUM(B6:B9)" };
-      ws1.getCell(10, 2).numFmt = "#,##0";
-      ws1.getCell(10, 3).value = { formula: "SUM(C6:C9)" };
-      ws1.getCell(10, 3).numFmt = "0.0%";
-      for (let c = 1; c <= 3; c++) { ws1.getCell(10, c).font = fontBold; ws1.getCell(10, c).fill = totalFill; ws1.getCell(10, c).border = borderThin; }
-
-      const totBac = allBac.reduce((s, r) => s + r.數量, 0);
-      const crMdr = allBac.filter(r => r.抗藥類別 === "CR" || r.抗藥類別 === "MDR").reduce((s, r) => s + r.數量, 0);
-      const vr = allBac.filter(r => r.抗藥類別 === "VR").reduce((s, r) => s + r.數量, 0);
-      const mrsa = allBac.filter(r => r.抗藥類別 === "MRSA").reduce((s, r) => s + r.數量, 0);
-      const normal = allBac.filter(r => r.抗藥類別 === "一般菌株").reduce((s, r) => s + r.數量, 0);
-
-      ws1.getCell("A12").value = `二、全院抗藥性菌株總覽（佔總菌株數 ${totBac.toLocaleString()} 株）`;
-      ws1.getCell("A12").font = fontBold;
-      ws1.getRow(13).values = ["抗藥類別", "菌株數", "佔全院總株數比例 (%)"];
-      styleHeader(ws1, 13, 3);
-      [["CR (含MDR)", crMdr], ["VR", vr], ["MRSA", mrsa], ["一般菌株", normal]].forEach(([lbl, v], i) => {
-        const r = 14 + i;
-        ws1.getCell(r, 1).value = lbl;
-        ws1.getCell(r, 2).value = v;
-        ws1.getCell(r, 2).numFmt = "#,##0";
-        ws1.getCell(r, 3).value = { formula: `IF($B$10>0, B${r}/$B$10, 0)` };
-        ws1.getCell(r, 3).numFmt = "0.0%";
-        for (let c = 1; c <= 3; c++) { ws1.getCell(r, c).font = fontBody; ws1.getCell(r, c).border = borderThin; }
-      });
-
-      const totInf = wardList.reduce((s, r) => s + r.感染人次, 0);
-      const totBed = wardList.reduce((s, r) => s + r.佔床日數, 0);
-      const totDis = wardList.reduce((s, r) => s + r.出院人數, 0);
-      ws1.getCell("A20").value = "三、全院感染率指標";
-      ws1.getCell("A20").font = fontBold;
-      ws1.getRow(21).values = ["指標項目", "數值", "單位"];
-      styleHeader(ws1, 21, 3);
-      const metrics = [
-        ["總感染人次", totInf, "人次", "#,##0"],
-        ["總佔床日數", totBed, "人日", "#,##0"],
-        ["總出院人數", totDis, "人", "#,##0"],
-        ["全院感染千人日率", { formula: "IF(B23>0, B22/B23*1000, 0)" }, "‰", "0.00"],
-        ["全院感染人數率", { formula: "IF(B24>0, B22/B24, 0)" }, "%", "0.00%"],
-      ];
-      metrics.forEach(([lbl, val, unit, fmt], i) => {
-        const r = 22 + i;
-        ws1.getCell(r, 1).value = lbl;
-        ws1.getCell(r, 2).value = val;
-        ws1.getCell(r, 2).numFmt = fmt;
-        ws1.getCell(r, 3).value = unit;
-        for (let c = 1; c <= 3; c++) { ws1.getCell(r, c).font = fontBody; ws1.getCell(r, c).border = borderThin; }
-      });
-      ws1.getColumn(1).width = 24; ws1.getColumn(2).width = 16; ws1.getColumn(3).width = 22;
-
-      // 2. 單一菌種23頁_合併總數
-      const ws2 = wb.addWorksheet("單一菌種23頁_合併總數");
-      ws2.getCell("A1").value = `${yearInt} 單一菌種總數彙總（已合併一般／CR／MDR／VR）`;
-      ws2.getCell("A1").font = fontTitle;
-      ws2.getRow(4).values = ["群組/工作表", "年度", "Total", "BSI", "UTI", "SSI", "CVS", "SKN", "Others", "Total_校對", "BSI_%", "UTI_%", "SSI_%", "CVS_%", "SKN_%", "Others_%"];
-      styleHeader(ws2, 4, 16);
-      const grpTotals = {};
-      for (const r of mergedList) {
-        if (!grpTotals[r.報表對應群組]) grpTotals[r.報表對應群組] = { Total: 0, BSI: 0, UTI: 0, SSI: 0, CVS: 0, SKN: 0, Others: 0 };
-        const g = grpTotals[r.報表對應群組];
-        g.Total += r.數量; g.BSI += r.BSI; g.UTI += r.UTI; g.SSI += r.SSI; g.CVS += r.CVS; g.SKN += r.SKN;
-        g.Others += r.數量 - (r.BSI + r.UTI + r.SSI + r.CVS + r.SKN);
-      }
-      R.SINGLE_SPECIES_SUMMARY_ROWS.forEach((spec, i) => {
-        const r = 5 + i;
-        const agg = { Total: 0, BSI: 0, UTI: 0, SSI: 0, CVS: 0, SKN: 0, Others: 0 };
-        for (const src of spec.sources) if (grpTotals[src]) for (const k in agg) agg[k] += grpTotals[src][k];
-        ws2.getRow(r).values = [
-          spec.label, yearInt, agg.Total, agg.BSI, agg.UTI, agg.SSI, agg.CVS, agg.SKN, agg.Others,
-          { formula: `SUM(D${r}:I${r})` },
-          { formula: `IF(C${r}>0, D${r}/C${r}*100, 0)` },
-          { formula: `IF(C${r}>0, E${r}/C${r}*100, 0)` },
-          { formula: `IF(C${r}>0, F${r}/C${r}*100, 0)` },
-          { formula: `IF(C${r}>0, G${r}/C${r}*100, 0)` },
-          { formula: `IF(C${r}>0, H${r}/C${r}*100, 0)` },
-          { formula: `IF(C${r}>0, I${r}/C${r}*100, 0)` },
-        ];
-        for (let c = 1; c <= 16; c++) {
-          ws2.getCell(r, c).font = fontBody;
-          ws2.getCell(r, c).border = borderThin;
-          if (c >= 3 && c <= 10) ws2.getCell(r, c).numFmt = "#,##0";
-          if (c >= 11) ws2.getCell(r, c).numFmt = "0.0";
-        }
-      });
-      ws2.getColumn(1).width = 32;
-
-      // 3-6. BSI, UTI, SSI, LRI
-      for (const site of ["BSI", "UTI", "SSI", "LRI"]) {
-        const wsS = wb.addWorksheet(`${site}_${yearInt}`);
-        wsS.getCell("A1").value = `各年度主要 ${site} 院內感染細菌 (${yearInt})`;
-        wsS.getCell("A1").font = fontTitle;
-        wsS.getRow(4).values = ["年度 / 菌種", yearInt];
-        styleHeader(wsS, 4, 2);
-        R.SITE_SPECIES_LISTS[site].forEach((it, i) => {
-          const r = 5 + i;
-          wsS.getCell(r, 1).value = it.label;
-          wsS.getCell(r, 2).value = lookupSiteCount(mergedList, site, it);
-          wsS.getCell(r, 2).numFmt = "#,##0";
-          wsS.getCell(r, 1).font = fontBody; wsS.getCell(r, 1).border = borderThin;
-          wsS.getCell(r, 2).font = fontBody; wsS.getCell(r, 2).border = borderThin;
+        R.CATEGORY_DISPLAY_ORDER.forEach((cat, i) => {
+          const r = 6 + i;
+          ws1.getCell(r, 1).value = cat;
+          ws1.getCell(r, 2).value = catMap[cat];
+          ws1.getCell(r, 2).numFmt = "#,##0";
+          ws1.getCell(r, 3).value = { formula: `IF($B$10>0, B${r}/$B$10, 0)` };
+          ws1.getCell(r, 3).numFmt = "0.0%";
+          for (let c = 1; c <= 3; c++) { ws1.getCell(r, c).font = fontBody; ws1.getCell(r, c).border = borderThin; }
         });
-        wsS.getColumn(1).width = 32; wsS.getColumn(2).width = 14;
-      }
+        ws1.getCell(10, 1).value = "總菌株數";
+        ws1.getCell(10, 2).value = { formula: "SUM(B6:B9)" };
+        ws1.getCell(10, 2).numFmt = "#,##0";
+        ws1.getCell(10, 3).value = { formula: "SUM(C6:C9)" };
+        ws1.getCell(10, 3).numFmt = "0.0%";
+        for (let c = 1; c <= 3; c++) { ws1.getCell(10, c).font = fontBold; ws1.getCell(10, c).fill = totalFill; ws1.getCell(10, c).border = borderThin; }
 
-      // 7. CR_MDR_VR明細
-      const ws7 = wb.addWorksheet("CR_MDR_VR明細");
-      ws7.getCell("A1").value = `${yearInt} CR（含 MDR）與 VR / MRSA 抗藥性菌種統計明細`;
-      ws7.getCell("A1").font = fontTitle;
-      const crHeaders = ["菌種", "總株數", "CR株數", "MDR株數", "CR(含MDR)合計", "CR(含MDR)佔比", ...R.INFECTION_SITES.map(s => `CR/MDR_${s}`)];
-      ws7.getRow(3).values = crHeaders;
-      styleHeader(ws7, 3, crHeaders.length);
+        const totBac = allBac.reduce((s, r) => s + r.數量, 0);
+        const crMdr = allBac.filter(r => r.抗藥類別 === "CR" || r.抗藥類別 === "MDR").reduce((s, r) => s + r.數量, 0);
+        const vr = allBac.filter(r => r.抗藥類別 === "VR").reduce((s, r) => s + r.數量, 0);
+        const mrsa = allBac.filter(r => r.抗藥類別 === "MRSA").reduce((s, r) => s + r.數量, 0);
+        const normal = allBac.filter(r => r.抗藥類別 === "一般菌株").reduce((s, r) => s + r.數量, 0);
 
-      const totalBySp = {};
-      for (const r of mergedList) totalBySp[r.合併菌種] = (totalBySp[r.合併菌種] || 0) + r.數量;
-      const crMap = new Map();
-      for (const r of allBac) {
-        if (r.抗藥類別 !== "CR" && r.抗藥類別 !== "MDR") continue;
-        if (!crMap.has(r.合併菌種)) {
-          const obj = { sp: r.合併菌種, cr: 0, mdr: 0, sites: {} };
-          for (const s of R.INFECTION_SITES) obj.sites[s] = 0;
-          crMap.set(r.合併菌種, obj);
+        ws1.getCell("A12").value = `二、全院抗藥性菌株總覽（佔總菌株數 ${totBac.toLocaleString()} 株）`;
+        ws1.getCell("A12").font = fontBold;
+        ws1.getRow(13).values = ["抗藥類別", "菌株數", "佔全院總株數比例 (%)"];
+        styleHeader(ws1, 13, 3);
+        [["CR (含MDR)", crMdr], ["VR", vr], ["MRSA", mrsa], ["一般菌株", normal]].forEach(([lbl, v], i) => {
+          const r = 14 + i;
+          ws1.getCell(r, 1).value = lbl;
+          ws1.getCell(r, 2).value = v;
+          ws1.getCell(r, 2).numFmt = "#,##0";
+          ws1.getCell(r, 3).value = { formula: `IF($B$10>0, B${r}/$B$10, 0)` };
+          ws1.getCell(r, 3).numFmt = "0.0%";
+          for (let c = 1; c <= 3; c++) { ws1.getCell(r, c).font = fontBody; ws1.getCell(r, c).border = borderThin; }
+        });
+
+        const totInf = wardList.reduce((s, r) => s + r.感染人次, 0);
+        const totBed = wardList.reduce((s, r) => s + r.佔床日數, 0);
+        const totDis = wardList.reduce((s, r) => s + r.出院人數, 0);
+        ws1.getCell("A20").value = "三、全院感染率指標";
+        ws1.getCell("A20").font = fontBold;
+        ws1.getRow(21).values = ["指標項目", "數值", "單位"];
+        styleHeader(ws1, 21, 3);
+        const metrics = [
+          ["總感染人次", totInf, "人次", "#,##0"],
+          ["總佔床日數", totBed, "人日", "#,##0"],
+          ["總出院人數", totDis, "人", "#,##0"],
+          ["全院感染千人日率", { formula: "IF(B23>0, B22/B23*1000, 0)" }, "‰", "0.00"],
+          ["全院感染人數率", { formula: "IF(B24>0, B22/B24, 0)" }, "%", "0.00%"],
+        ];
+        metrics.forEach(([lbl, val, unit, fmt], i) => {
+          const r = 22 + i;
+          ws1.getCell(r, 1).value = lbl;
+          ws1.getCell(r, 2).value = val;
+          ws1.getCell(r, 2).numFmt = fmt;
+          ws1.getCell(r, 3).value = unit;
+          for (let c = 1; c <= 3; c++) { ws1.getCell(r, c).font = fontBody; ws1.getCell(r, c).border = borderThin; }
+        });
+        ws1.getColumn(1).width = 24; ws1.getColumn(2).width = 16; ws1.getColumn(3).width = 22;
+
+        // 2. 單一菌種23頁_合併總數
+        const ws2 = wb.addWorksheet("單一菌種23頁_合併總數");
+        ws2.getCell("A1").value = `${yearInt} 單一菌種總數彙總（已合併一般／CR／MDR／VR）`;
+        ws2.getCell("A1").font = fontTitle;
+        ws2.getRow(4).values = ["群組/工作表", "年度", "Total", "BSI", "UTI", "SSI", "CVS", "SKN", "Others", "Total_校對", "BSI_%", "UTI_%", "SSI_%", "CVS_%", "SKN_%", "Others_%"];
+        styleHeader(ws2, 4, 16);
+        const grpTotals = {};
+        for (const r of mergedList) {
+          if (!grpTotals[r.報表對應群組]) grpTotals[r.報表對應群組] = { Total: 0, BSI: 0, UTI: 0, SSI: 0, CVS: 0, SKN: 0, Others: 0 };
+          const g = grpTotals[r.報表對應群組];
+          g.Total += r.數量; g.BSI += r.BSI; g.UTI += r.UTI; g.SSI += r.SSI; g.CVS += r.CVS; g.SKN += r.SKN;
+          g.Others += r.數量 - (r.BSI + r.UTI + r.SSI + r.CVS + r.SKN);
         }
-        const o = crMap.get(r.合併菌種);
-        if (r.抗藥類別 === "CR") o.cr += r.數量; else o.mdr += r.數量;
-        for (const s of R.INFECTION_SITES) o.sites[s] += r[s];
-      }
-      const crRows = Array.from(crMap.values()).sort((a, b) => (b.cr + b.mdr) - (a.cr + a.mdr) || a.sp.localeCompare(b.sp));
-      crRows.forEach((item, i) => {
-        const r = 4 + i;
-        const totSp = totalBySp[item.sp] || (item.cr + item.mdr);
-        const res = item.cr + item.mdr;
-        ws7.getRow(r).values = [item.sp, totSp, item.cr, item.mdr, res, totSp > 0 ? res / totSp : 0, ...R.INFECTION_SITES.map(s => item.sites[s])];
+        R.SINGLE_SPECIES_SUMMARY_ROWS.forEach((spec, i) => {
+          const r = 5 + i;
+          const agg = { Total: 0, BSI: 0, UTI: 0, SSI: 0, CVS: 0, SKN: 0, Others: 0 };
+          for (const src of spec.sources) if (grpTotals[src]) for (const k in agg) agg[k] += grpTotals[src][k];
+          ws2.getRow(r).values = [
+            spec.label, yearInt, agg.Total, agg.BSI, agg.UTI, agg.SSI, agg.CVS, agg.SKN, agg.Others,
+            { formula: `SUM(D${r}:I${r})` },
+            { formula: `IF(C${r}>0, D${r}/C${r}*100, 0)` },
+            { formula: `IF(C${r}>0, E${r}/C${r}*100, 0)` },
+            { formula: `IF(C${r}>0, F${r}/C${r}*100, 0)` },
+            { formula: `IF(C${r}>0, G${r}/C${r}*100, 0)` },
+            { formula: `IF(C${r}>0, H${r}/C${r}*100, 0)` },
+            { formula: `IF(C${r}>0, I${r}/C${r}*100, 0)` },
+          ];
+          for (let c = 1; c <= 16; c++) {
+            ws2.getCell(r, c).font = fontBody;
+            ws2.getCell(r, c).border = borderThin;
+            if (c >= 3 && c <= 10) ws2.getCell(r, c).numFmt = "#,##0";
+            if (c >= 11) ws2.getCell(r, c).numFmt = "0.0";
+          }
+        });
+        ws2.getColumn(1).width = 32;
+
+        // 3-6. BSI, UTI, SSI, LRI
+        for (const site of ["BSI", "UTI", "SSI", "LRI"]) {
+          const wsS = wb.addWorksheet(`${site}_${yearInt}`);
+          wsS.getCell("A1").value = `各年度主要 ${site} 院內感染細菌 (${yearInt})`;
+          wsS.getCell("A1").font = fontTitle;
+          wsS.getRow(4).values = ["年度 / 菌種", yearInt];
+          styleHeader(wsS, 4, 2);
+          R.SITE_SPECIES_LISTS[site].forEach((it, i) => {
+            const r = 5 + i;
+            wsS.getCell(r, 1).value = it.label;
+            wsS.getCell(r, 2).value = lookupSiteCount(mergedList, site, it);
+            wsS.getCell(r, 2).numFmt = "#,##0";
+            wsS.getCell(r, 1).font = fontBody; wsS.getCell(r, 1).border = borderThin;
+            wsS.getCell(r, 2).font = fontBody; wsS.getCell(r, 2).border = borderThin;
+          });
+          wsS.getColumn(1).width = 32; wsS.getColumn(2).width = 14;
+        }
+
+        // 7. CR_MDR_VR明細
+        const ws7 = wb.addWorksheet("CR_MDR_VR明細");
+        ws7.getCell("A1").value = `${yearInt} CR（含 MDR）與 VR / MRSA 抗藥性菌種統計明細`;
+        ws7.getCell("A1").font = fontTitle;
+        const crHeaders = ["菌種", "總株數", "CR株數", "MDR株數", "CR(含MDR)合計", "CR(含MDR)佔比", ...R.INFECTION_SITES.map(s => `CR/MDR_${s}`)];
+        ws7.getRow(3).values = crHeaders;
+        styleHeader(ws7, 3, crHeaders.length);
+
+        const totalBySp = {};
+        for (const r of mergedList) totalBySp[r.合併菌種] = (totalBySp[r.合併菌種] || 0) + r.數量;
+        const crMap = new Map();
+        for (const r of allBac) {
+          if (r.抗藥類別 !== "CR" && r.抗藥類別 !== "MDR") continue;
+          if (!crMap.has(r.合併菌種)) {
+            const obj = { sp: r.合併菌種, cr: 0, mdr: 0, sites: {} };
+            for (const s of R.INFECTION_SITES) obj.sites[s] = 0;
+            crMap.set(r.合併菌種, obj);
+          }
+          const o = crMap.get(r.合併菌種);
+          if (r.抗藥類別 === "CR") o.cr += r.數量; else o.mdr += r.數量;
+          for (const s of R.INFECTION_SITES) o.sites[s] += r[s];
+        }
+        const crRows = Array.from(crMap.values()).sort((a, b) => (b.cr + b.mdr) - (a.cr + a.mdr) || a.sp.localeCompare(b.sp));
+        crRows.forEach((item, i) => {
+          const r = 4 + i;
+          const totSp = totalBySp[item.sp] || (item.cr + item.mdr);
+          const res = item.cr + item.mdr;
+          ws7.getRow(r).values = [item.sp, totSp, item.cr, item.mdr, res, totSp > 0 ? res / totSp : 0, ...R.INFECTION_SITES.map(s => item.sites[s])];
+          for (let c = 1; c <= crHeaders.length; c++) {
+            ws7.getCell(r, c).font = fontBody;
+            ws7.getCell(r, c).border = borderThin;
+            if (c === 6) ws7.getCell(r, c).numFmt = "0.0%";
+            else if (c >= 2) ws7.getCell(r, c).numFmt = "#,##0";
+          }
+        });
+        const sumRow = crRows.length > 0 ? 4 + crRows.length : 4;
+        ws7.getCell(sumRow, 1).value = "CR(含MDR) 相關菌種合計";
+        if (crRows.length > 0) {
+          const endR = 3 + crRows.length;
+          for (const c of [2, 3, 4, 5, ...Array.from({ length: 13 }, (_, k) => 7 + k)]) {
+            const cl = colLetter(c);
+            ws7.getCell(sumRow, c).value = { formula: `SUM(${cl}4:${cl}${endR})` };
+            ws7.getCell(sumRow, c).numFmt = "#,##0";
+          }
+          ws7.getCell(sumRow, 6).value = { formula: `IF(B${sumRow}>0, E${sumRow}/B${sumRow}, 0)` };
+          ws7.getCell(sumRow, 6).numFmt = "0.0%";
+        }
         for (let c = 1; c <= crHeaders.length; c++) {
-          ws7.getCell(r, c).font = fontBody;
-          ws7.getCell(r, c).border = borderThin;
-          if (c === 6) ws7.getCell(r, c).numFmt = "0.0%";
-          else if (c >= 2) ws7.getCell(r, c).numFmt = "#,##0";
+          ws7.getCell(sumRow, c).font = fontBold;
+          ws7.getCell(sumRow, c).fill = totalFill;
+          ws7.getCell(sumRow, c).border = borderThin;
         }
-      });
-      const sumRow = crRows.length > 0 ? 4 + crRows.length : 4;
-      ws7.getCell(sumRow, 1).value = "CR(含MDR) 相關菌種合計";
-      if (crRows.length > 0) {
-        const endR = 3 + crRows.length;
-        for (const c of [2, 3, 4, 5, ...Array.from({ length: 13 }, (_, k) => 7 + k)]) {
-          const cl = colLetter(c);
-          ws7.getCell(sumRow, c).value = { formula: `SUM(${cl}4:${cl}${endR})` };
-          ws7.getCell(sumRow, c).numFmt = "#,##0";
+
+        const vrTitleR = sumRow + 2;
+        ws7.getCell(vrTitleR, 1).value = "VRE 與 MRSA 抗藥性菌株統計";
+        ws7.getCell(vrTitleR, 1).font = fontBold;
+        const vrHdrR = vrTitleR + 1;
+        const vrHeaders = ["菌種 / 抗藥類別", "總株數", "抗藥株數", "抗藥佔比", ...R.INFECTION_SITES.map(s => `部位_${s}`)];
+        ws7.getRow(vrHdrR).values = vrHeaders;
+        styleHeader(ws7, vrHdrR, vrHeaders.length, subHeaderFill);
+        [
+          ["Enterococcus faecium (VRE)", "VR", "Enterococcus faecium"],
+          ["Staphylococcus aureus (MRSA)", "MRSA", "Staphylococcus aureus"],
+        ].forEach(([lbl, code, base], i) => {
+          const r = vrHdrR + 1 + i;
+          const sub = allBac.filter(x => x.抗藥類別 === code);
+          const cnt = sub.reduce((s, x) => s + x.數量, 0);
+          const tot = totalBySp[base] || cnt;
+          ws7.getRow(r).values = [lbl, tot, cnt, { formula: `IF(B${r}>0, C${r}/B${r}, 0)` }, ...R.INFECTION_SITES.map(s => sub.reduce((a, x) => a + x[s], 0))];
+          for (let c = 1; c <= vrHeaders.length; c++) {
+            ws7.getCell(r, c).font = fontBody;
+            ws7.getCell(r, c).border = borderThin;
+            if (c === 4) ws7.getCell(r, c).numFmt = "0.0%";
+            else if (c >= 2) ws7.getCell(r, c).numFmt = "#,##0";
+          }
+        });
+        ws7.getColumn(1).width = 34;
+
+        // 8. 部位與千人日率
+        const ws8 = wb.addWorksheet("部位與千人日率");
+        ws8.getCell("A1").value = `${yearInt - 1911}年 (${yearInt}) 院內感染主要部位分佈率與千人日率`;
+        ws8.getCell("A1").font = fontTitle;
+        ws8.getRow(3).values = ["感染部位", ...R.INFECTION_SITES, "total", "總佔床數"];
+        styleHeader(ws8, 3, 16);
+        ws8.getRow(4).values = [
+          "各部位感染人次",
+          ...R.INFECTION_SITES.map(s => wardList.reduce((a, r) => a + r[s], 0)),
+          { formula: "SUM(B4:N4)" },
+          totBed,
+        ];
+        ws8.getRow(5).values = [
+          "各部位感染百分比 (%)",
+          ...R.INFECTION_SITES.map((_, i) => ({ formula: `IF($O$4>0, ${colLetter(2 + i)}4/$O$4*100, 0)` })),
+          { formula: "SUM(B5:N5)" },
+        ];
+        ws8.getRow(6).values = [
+          "各部位感染千人日率 (‰)",
+          ...R.INFECTION_SITES.map((_, i) => ({ formula: `IF($P$4>0, ${colLetter(2 + i)}4/$P$4*1000, 0)` })),
+        ];
+        ws8.getCell(7, 1).value = "總感染千人日率 (‰) =";
+        ws8.getCell(7, 2).value = { formula: "IF(P4>0, O4/P4*1000, 0)" };
+        for (let r = 4; r <= 6; r++) {
+          for (let c = 1; c <= 16; c++) {
+            ws8.getCell(r, c).font = c === 1 ? fontBold : fontBody;
+            ws8.getCell(r, c).border = borderThin;
+            if (r === 4 && c >= 2) ws8.getCell(r, c).numFmt = "#,##0";
+            if ((r === 5 || r === 6) && c >= 2) ws8.getCell(r, c).numFmt = "0.00";
+          }
         }
-        ws7.getCell(sumRow, 6).value = { formula: `IF(B${sumRow}>0, E${sumRow}/B${sumRow}, 0)` };
-        ws7.getCell(sumRow, 6).numFmt = "0.0%";
+        ws8.getCell(7, 1).font = fontBold; ws8.getCell(7, 1).fill = totalFill; ws8.getCell(7, 1).border = borderThin;
+        ws8.getCell(7, 2).font = fontBold; ws8.getCell(7, 2).fill = totalFill; ws8.getCell(7, 2).border = borderThin; ws8.getCell(7, 2).numFmt = "0.00";
+        ws8.getColumn(1).width = 24;
+
+        // 9. 菌種合併明細
+        const ws9 = wb.addWorksheet("菌種合併明細", { views: [{ state: "frozen", ySplit: 1 }] });
+        const spHeaders = ["大類", "合併菌種", "報表對應群組", "數量", ...R.INFECTION_SITES];
+        ws9.getRow(1).values = spHeaders;
+        styleHeader(ws9, 1, spHeaders.length);
+        mergedList.forEach((item, i) => {
+          const r = 2 + i;
+          ws9.getRow(r).values = [item.大類, item.合併菌種, item.報表對應群組, item.數量, ...R.INFECTION_SITES.map(s => item[s])];
+          for (let c = 1; c <= spHeaders.length; c++) {
+            ws9.getCell(r, c).font = fontBody;
+            ws9.getCell(r, c).border = borderThin;
+            if (c >= 4) ws9.getCell(r, c).numFmt = "#,##0";
+          }
+        });
+        ws9.autoFilter = `A1:${colLetter(spHeaders.length)}${Math.max(1, mergedList.length + 1)}`;
+        ws9.getColumn(1).width = 16; ws9.getColumn(2).width = 38; ws9.getColumn(3).width = 28;
+
+        // 10. 病房明細
+        const ws10 = wb.addWorksheet("病房明細", { views: [{ state: "frozen", ySplit: 1 }] });
+        const wHeaders = ["病房", "是否ICU(暫估)", "感染人次", "佔床日數", "人日率", "出院人數", "人數率", ...R.INFECTION_SITES];
+        ws10.getRow(1).values = wHeaders;
+        styleHeader(ws10, 1, wHeaders.length);
+        wardList.forEach((item, i) => {
+          const r = 2 + i;
+          const isIcu = R.ICU_WARD_KEYWORDS.some(k => item.病房.toUpperCase().includes(k)) ? "ICU/RCC" : "non-ICU";
+          const pdRate = item.佔床日數 > 0 ? Math.round(item.感染人次 / item.佔床日數 * 10000) / 10 : 0;
+          const ptRate = item.出院人數 > 0 ? Math.round(item.感染人次 / item.出院人數 * 1000) / 10 : 0;
+          ws10.getRow(r).values = [item.病房, isIcu, item.感染人次, item.佔床日數, pdRate, item.出院人數, ptRate, ...R.INFECTION_SITES.map(s => item[s])];
+          for (let c = 1; c <= wHeaders.length; c++) {
+            ws10.getCell(r, c).font = fontBody;
+            ws10.getCell(r, c).border = borderThin;
+            if (c === 5 || c === 7) ws10.getCell(r, c).numFmt = "0.0";
+            else if (c >= 3) ws10.getCell(r, c).numFmt = "#,##0";
+          }
+        });
+        ws10.autoFilter = `A1:${colLetter(wHeaders.length)}${Math.max(1, wardList.length + 1)}`;
+        ws10.getColumn(1).width = 14; ws10.getColumn(2).width = 16;
+
+        const outBuf = await wb.xlsx.writeBuffer();
+        const blob = new Blob([outBuf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+        const url = URL.createObjectURL(blob);
+        const prefix = campusStr ? `${yearInt}${campusStr}_` : `${yearInt}_`;
+        const fileName = `${prefix}統計彙總.xlsx`;
+
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = fileName;
+        a.style.display = "none";
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => {
+          if (a.parentNode) a.parentNode.removeChild(a);
+        }, 1000);
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+
+        statusEl.innerHTML = `✅ 已產生檔案！若預覽視窗未自動下載，請點此：<a href="${url}" download="${escapeHtml(fileName)}" style="color:var(--accent);font-weight:700;">${escapeHtml(fileName)}</a>`;
+      } catch (err) {
+        statusEl.innerHTML = `<span style="color:#991b1b;font-weight:600;">❌ 匯出失敗：${escapeHtml(err.message)}</span>`;
+        console.error(err);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "⬇ 下載統計彙總 (.xlsx)";
       }
-      for (let c = 1; c <= crHeaders.length; c++) {
-        ws7.getCell(sumRow, c).font = fontBold;
-        ws7.getCell(sumRow, c).fill = totalFill;
-        ws7.getCell(sumRow, c).border = borderThin;
-      }
-
-      const vrTitleR = sumRow + 2;
-      ws7.getCell(vrTitleR, 1).value = "VRE 與 MRSA 抗藥性菌株統計";
-      ws7.getCell(vrTitleR, 1).font = fontBold;
-      const vrHdrR = vrTitleR + 1;
-      const vrHeaders = ["菌種 / 抗藥類別", "總株數", "抗藥株數", "抗藥佔比", ...R.INFECTION_SITES.map(s => `部位_${s}`)];
-      ws7.getRow(vrHdrR).values = vrHeaders;
-      styleHeader(ws7, vrHdrR, vrHeaders.length, subHeaderFill);
-      [
-        ["Enterococcus faecium (VRE)", "VR", "Enterococcus faecium"],
-        ["Staphylococcus aureus (MRSA)", "MRSA", "Staphylococcus aureus"],
-      ].forEach(([lbl, code, base], i) => {
-        const r = vrHdrR + 1 + i;
-        const sub = allBac.filter(x => x.抗藥類別 === code);
-        const cnt = sub.reduce((s, x) => s + x.數量, 0);
-        const tot = totalBySp[base] || cnt;
-        ws7.getRow(r).values = [lbl, tot, cnt, { formula: `IF(B${r}>0, C${r}/B${r}, 0)` }, ...R.INFECTION_SITES.map(s => sub.reduce((a, x) => a + x[s], 0))];
-        for (let c = 1; c <= vrHeaders.length; c++) {
-          ws7.getCell(r, c).font = fontBody;
-          ws7.getCell(r, c).border = borderThin;
-          if (c === 4) ws7.getCell(r, c).numFmt = "0.0%";
-          else if (c >= 2) ws7.getCell(r, c).numFmt = "#,##0";
-        }
-      });
-      ws7.getColumn(1).width = 34;
-
-      // 8. 部位與千人日率
-      const ws8 = wb.addWorksheet("部位與千人日率");
-      ws8.getCell("A1").value = `${yearInt - 1911}年 (${yearInt}) 院內感染主要部位分佈率與千人日率`;
-      ws8.getCell("A1").font = fontTitle;
-      ws8.getRow(3).values = ["感染部位", ...R.INFECTION_SITES, "total", "總佔床數"];
-      styleHeader(ws8, 3, 16);
-      ws8.getRow(4).values = [
-        "各部位感染人次",
-        ...R.INFECTION_SITES.map(s => wardList.reduce((a, r) => a + r[s], 0)),
-        { formula: "SUM(B4:N4)" },
-        totBed,
-      ];
-      ws8.getRow(5).values = [
-        "各部位感染百分比 (%)",
-        ...R.INFECTION_SITES.map((_, i) => ({ formula: `IF($O$4>0, ${colLetter(2 + i)}4/$O$4*100, 0)` })),
-        { formula: "SUM(B5:N5)" },
-      ];
-      ws8.getRow(6).values = [
-        "各部位感染千人日率 (‰)",
-        ...R.INFECTION_SITES.map((_, i) => ({ formula: `IF($P$4>0, ${colLetter(2 + i)}4/$P$4*1000, 0)` })),
-      ];
-      ws8.getCell(7, 1).value = "總感染千人日率 (‰) =";
-      ws8.getCell(7, 2).value = { formula: "IF(P4>0, O4/P4*1000, 0)" };
-      for (let r = 4; r <= 6; r++) {
-        for (let c = 1; c <= 16; c++) {
-          ws8.getCell(r, c).font = c === 1 ? fontBold : fontBody;
-          ws8.getCell(r, c).border = borderThin;
-          if (r === 4 && c >= 2) ws8.getCell(r, c).numFmt = "#,##0";
-          if ((r === 5 || r === 6) && c >= 2) ws8.getCell(r, c).numFmt = "0.00";
-        }
-      }
-      ws8.getCell(7, 1).font = fontBold; ws8.getCell(7, 1).fill = totalFill; ws8.getCell(7, 1).border = borderThin;
-      ws8.getCell(7, 2).font = fontBold; ws8.getCell(7, 2).fill = totalFill; ws8.getCell(7, 2).border = borderThin; ws8.getCell(7, 2).numFmt = "0.00";
-      ws8.getColumn(1).width = 24;
-
-      // 9. 菌種合併明細
-      const ws9 = wb.addWorksheet("菌種合併明細", { views: [{ state: "frozen", ySplit: 1 }] });
-      const spHeaders = ["大類", "合併菌種", "報表對應群組", "數量", ...R.INFECTION_SITES];
-      ws9.getRow(1).values = spHeaders;
-      styleHeader(ws9, 1, spHeaders.length);
-      mergedList.forEach((item, i) => {
-        const r = 2 + i;
-        ws9.getRow(r).values = [item.大類, item.合併菌種, item.報表對應群組, item.數量, ...R.INFECTION_SITES.map(s => item[s])];
-        for (let c = 1; c <= spHeaders.length; c++) {
-          ws9.getCell(r, c).font = fontBody;
-          ws9.getCell(r, c).border = borderThin;
-          if (c >= 4) ws9.getCell(r, c).numFmt = "#,##0";
-        }
-      });
-      ws9.autoFilter = `A1:${colLetter(spHeaders.length)}${Math.max(1, mergedList.length + 1)}`;
-      ws9.getColumn(1).width = 16; ws9.getColumn(2).width = 38; ws9.getColumn(3).width = 28;
-
-      // 10. 病房明細
-      const ws10 = wb.addWorksheet("病房明細", { views: [{ state: "frozen", ySplit: 1 }] });
-      const wHeaders = ["病房", "是否ICU(暫估)", "感染人次", "佔床日數", "人日率", "出院人數", "人數率", ...R.INFECTION_SITES];
-      ws10.getRow(1).values = wHeaders;
-      styleHeader(ws10, 1, wHeaders.length);
-      wardList.forEach((item, i) => {
-        const r = 2 + i;
-        const isIcu = R.ICU_WARD_KEYWORDS.some(k => item.病房.toUpperCase().includes(k)) ? "ICU/RCC" : "non-ICU";
-        const pdRate = item.佔床日數 > 0 ? Math.round(item.感染人次 / item.佔床日數 * 10000) / 10 : 0;
-        const ptRate = item.出院人數 > 0 ? Math.round(item.感染人次 / item.出院人數 * 1000) / 10 : 0;
-        ws10.getRow(r).values = [item.病房, isIcu, item.感染人次, item.佔床日數, pdRate, item.出院人數, ptRate, ...R.INFECTION_SITES.map(s => item[s])];
-        for (let c = 1; c <= wHeaders.length; c++) {
-          ws10.getCell(r, c).font = fontBody;
-          ws10.getCell(r, c).border = borderThin;
-          if (c === 5 || c === 7) ws10.getCell(r, c).numFmt = "0.0";
-          else if (c >= 3) ws10.getCell(r, c).numFmt = "#,##0";
-        }
-      });
-      ws10.autoFilter = `A1:${colLetter(wHeaders.length)}${Math.max(1, wardList.length + 1)}`;
-      ws10.getColumn(1).width = 14; ws10.getColumn(2).width = 16;
-
-      const outBuf = await wb.xlsx.writeBuffer();
-      const blob = new Blob([outBuf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      const prefix = campusStr ? `${yearInt}${campusStr}_` : `${yearInt}_`;
-      a.download = `${prefix}統計彙總.xlsx`;
-      a.click();
-      URL.revokeObjectURL(url);
     }
   </script>
 </body>
