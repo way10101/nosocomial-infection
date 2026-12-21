@@ -121,7 +121,7 @@ SINGLE_SPECIES_SUMMARY_ROWS = [
         "match_type": "group",
         "targets": [A_BAUMANNII_MERGED_NAME, ACINETOBACTER_SPP_MERGED_NAME],
     },
-    {"label": "Coag. (-) staphylococcus", "match_type": "group", "targets": ["CONS"]},
+    {"label": "Coag. (-) staphylococcus", "match_type": "species", "targets": ["Coag. (-) staphylococcus", "Coag. (-) staphylococci", "Coagulase-negative staphylococci"]},
     {"label": "C. albicans +Yeast-like", "match_type": "group", "targets": ["C. albicans", "Yeast-like"]},
     {"label": "E. cloacae", "match_type": "group", "targets": ["E. cloacae"]},
     {"label": "S. marcescens", "match_type": "group", "targets": ["S. marcescens"]},
